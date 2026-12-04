@@ -352,6 +352,7 @@ async function narrate(rec, silent, sc) {
   });
   const M = await api('metin', { title: sc.title + ' — ' + (sc.hook || ''), segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) });
   if (M.caption) sc.caption = M.caption;
+  if (M.hashtags && M.hashtags.length) sc.hashtags = M.hashtags;
   fs.mkdirSync(path.join(OUT, 'ses'), { recursive: true });
   const parts = [];
   for (const l of M.lines) {
@@ -392,6 +393,7 @@ async function narrate(rec, silent, sc) {
   }
   const out = silent.replace(/\.mp4$/, '-reels.mp4');
   execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', dur, '-movflags', '+faststart', out], { stdio: 'inherit' });
+  sc.narration = parts.map(p => p.text).join(' ');
   fs.writeFileSync(path.join(OUT, 'seslendirme.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + (sc.caption ? '\n\n--- Açıklama ---\n' + sc.caption : ''));
   return out;
 }
@@ -400,7 +402,7 @@ async function upload(file, sc) {
   if (!ADMIN || !TOKEN) { log('HD_ADMIN/HD_TOKEN yok: yalnızca kaydedildi →', file); return; }
   const fd = new FormData();
   fd.append('video', new Blob([fs.readFileSync(file)], { type: 'video/mp4' }), path.basename(file));
-  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('sayfa', SITE + sc.path); if (ISTEK) fd.append('istek', ISTEK);
+  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', SITE + sc.path); if (ISTEK) fd.append('istek', ISTEK);
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) throw new Error('Yükleme başarısız: ' + j.error);
