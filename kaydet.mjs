@@ -379,15 +379,77 @@ function encode({ frames, end }, name) {
   return out;
 }
 
-/** Seslendirme (paneldeki Gemini ses ayarlarıyla) ve varsa müzik: sessiz kaydı Reels'e çevirir */
+/** Paneldeki kayit-api.php'ye JSON istek */
+async function panelApi(islem, body) {
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=${islem}`, { method: 'POST', headers: { 'X-Token': TOKEN.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(islem + ': ' + j.error);
+  return j;
+}
+
+/** Ses planındaki metinleri seslendirir (Gemini TTS, paneldeki varsayılan sesle): [{file, t, dur, text}] */
+async function voices(segs) {
+  fs.mkdirSync(path.join(OUT, 'ses'), { recursive: true });
+  const parts = [];
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i], text = String(seg.text || '').trim();
+    if (!text) continue;
+    const T = await panelApi('tts', { text });
+    const r = await fetch(`${ADMIN}/${T.url}`);
+    if (!r.ok) throw new Error('Ses indirilemedi: HTTP ' + r.status);
+    const f = path.join(OUT, 'ses', `s${i}.wav`);
+    fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+    parts.push({ file: f, t: seg.t + 0.15, dur: Number(T.dur) || 2, text });
+    log(`Ses ${i}: ${seg.t.toFixed(1)} sn · ${(Number(T.dur) || 0).toFixed(1)} sn · ${text}`);
+  }
+  return parts;
+}
+
+/** Müzik dosyası (muzik/ klasöründen; adı verilmişse o, yoksa rastgele) */
+function pickMusic(name) {
+  if (process.env.MUZIK === '0') return null;
+  try {
+    const d = new URL('./muzik/', import.meta.url);
+    const l = fs.readdirSync(d).filter(f => /\.(mp3|m4a|wav|ogg)$/i.test(f));
+    if (!l.length) return null;
+    return path.join(d.pathname, name && l.includes(name) ? name : l[Math.floor(Math.random() * l.length)]);
+  } catch { return null; }
+}
+
+/** Sessiz videoya sesleri (ve varsa müziği) yerleştirir → yeni MP4 (AAC, -14 LUFS) */
+function mix(silent, parts, dur, music, out) {
+  // sığmayan cümleyi biraz hızlandır (en fazla %35), yine de taşarsa bir sonrakini kaydır
+  parts.sort((a, b) => a.t - b.t);
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (i > 0) p.t = Math.max(p.t, parts[i - 1].t + parts[i - 1].dur / parts[i - 1].tempo + 0.12);
+    const slot = (i < parts.length - 1 ? parts[i + 1].t : dur - 0.2) - p.t - 0.1;
+    p.tempo = slot > 0.5 && p.dur > slot ? Math.min(1.35, p.dur / slot) : 1;
+  }
+  const D = dur.toFixed(2);
+  const args = ['-y', '-v', 'error', '-i', silent];
+  parts.forEach(p => args.push('-i', p.file));
+  if (music) args.push('-stream_loop', '-1', '-i', music);
+  const fc = [];
+  parts.forEach((p, i) => fc.push(`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${p.tempo > 1.01 ? `,atempo=${p.tempo.toFixed(3)}` : ''},adelay=${Math.round(p.t * 1000)}:all=1[a${i}]`));
+  fc.push(`${parts.map((_, i) => `[a${i}]`).join('')}amix=inputs=${parts.length}:normalize=0:dropout_transition=0,apad,atrim=0:${D}[vo]`);
+  if (music) {
+    const m = parts.length + 1;
+    fc.push(`[vo]asplit=2[v1][v2]`, `[${m}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${D},volume=0.22[mu]`,
+      `[mu][v2]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=500[duck]`,
+      `[v1][duck]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:d=0.3,afade=t=out:st=${(dur - 1.4).toFixed(2)}:d=1.4[aout]`);
+    log('Müzik:', path.basename(music));
+  } else {
+    fc.push(`[vo]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+  }
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', D, '-movflags', '+faststart', out], { stdio: 'inherit' });
+  return out;
+}
+
+/** Seslendirme (paneldeki Gemini ses ayarlarıyla) ve varsa müzik: sessiz kaydı Reels'e çevirir.
+ *  Ses planı (bölümler + metinler) panele de gider: panelde metin düzeltilip yalnızca ses yeniden üretilebilir. */
 async function narrate(rec, silent, sc) {
   if (!ADMIN || !TOKEN || process.env.SES === '0') { log('Seslendirme kapalı (HD_ADMIN/HD_TOKEN yok ya da SES=0)'); return silent; }
-  const api = async (islem, body) => {
-    const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=${islem}`, { method: 'POST', headers: { 'X-Token': TOKEN.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-    if (!j.ok) throw new Error(islem + ': ' + j.error);
-    return j;
-  };
   // çok kısa bölümleri bir sonrakiyle birleştir (anlatıcı nefes alabilsin)
   const segs = [];
   rec.marks.forEach((m, i) => {
@@ -396,63 +458,53 @@ async function narrate(rec, silent, sc) {
     const last = segs[segs.length - 1];
     if (last && last.sure < 2.2) { last.ekranda += ' / ' + cur.ekranda; last.sure += cur.sure; } else segs.push(cur);
   });
-  const M = await api('metin', { title: sc.title + ' — ' + (sc.hook || ''), segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) });
+  const M = await panelApi('metin', { title: sc.title + ' — ' + (sc.hook || ''), segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) });
   if (M.caption) sc.caption = M.caption;
   if (M.hashtags && M.hashtags.length) sc.hashtags = M.hashtags;
-  fs.mkdirSync(path.join(OUT, 'ses'), { recursive: true });
-  const parts = [];
-  for (const l of M.lines) {
-    const seg = segs[l.i]; if (!seg) continue;
-    const T = await api('tts', { text: l.text });
-    const r = await fetch(`${ADMIN}/${T.url}`);
-    if (!r.ok) throw new Error('Ses indirilemedi: HTTP ' + r.status);
-    const f = path.join(OUT, 'ses', `s${l.i}.wav`);
-    fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
-    parts.push({ file: f, t: seg.t + 0.15, dur: Number(T.dur) || 2, text: l.text });
-    log(`Ses ${l.i}: ${seg.t.toFixed(1)} sn · ${(Number(T.dur) || 0).toFixed(1)} sn · ${l.text}`);
-  }
+  M.lines.forEach(l => { if (segs[l.i]) segs[l.i].text = l.text; });
+  const music = pickMusic();
+  sc.plan = { dur: +rec.dur.toFixed(2), music: music ? path.basename(music) : '',
+    segs: segs.map(x => ({ t: +x.t.toFixed(2), sure: +x.sure.toFixed(2), ekranda: x.ekranda, text: x.text || '' })) };
+  const parts = await voices(sc.plan.segs);
   if (!parts.length) return silent;
-  // sığmayan cümleyi biraz hızlandır (en fazla %35), yine de taşarsa bir sonrakini kaydır
-  parts.sort((a, b) => a.t - b.t);
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i];
-    if (i > 0) p.t = Math.max(p.t, parts[i - 1].t + parts[i - 1].dur / parts[i - 1].tempo + 0.12);
-    const slot = (i < parts.length - 1 ? parts[i + 1].t : rec.dur - 0.2) - p.t - 0.1;
-    p.tempo = slot > 0.5 && p.dur > slot ? Math.min(1.35, p.dur / slot) : 1;
-  }
-  const dur = rec.dur.toFixed(2);
-  const music = (() => { try { const d = new URL('./muzik/', import.meta.url); const l = fs.readdirSync(d).filter(f => /\.(mp3|m4a|wav|ogg)$/i.test(f)); return l.length ? path.join(d.pathname, l[Math.floor(Math.random() * l.length)]) : null; } catch { return null; } })();
-  const args = ['-y', '-v', 'error', '-i', silent];
-  parts.forEach(p => args.push('-i', p.file));
-  if (music && process.env.MUZIK !== '0') args.push('-stream_loop', '-1', '-i', music);
-  const fc = [];
-  parts.forEach((p, i) => fc.push(`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${p.tempo > 1.01 ? `,atempo=${p.tempo.toFixed(3)}` : ''},adelay=${Math.round(p.t * 1000)}:all=1[a${i}]`));
-  fc.push(`${parts.map((_, i) => `[a${i}]`).join('')}amix=inputs=${parts.length}:normalize=0:dropout_transition=0,apad,atrim=0:${dur}[vo]`);
-  if (music && process.env.MUZIK !== '0') {
-    const m = parts.length + 1;
-    fc.push(`[vo]asplit=2[v1][v2]`, `[${m}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${dur},volume=0.22[mu]`,
-      `[mu][v2]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=500[duck]`,
-      `[v1][duck]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:d=0.3,afade=t=out:st=${(rec.dur - 1.4).toFixed(2)}:d=1.4[aout]`);
-    log('Müzik:', path.basename(music));
-  } else {
-    fc.push(`[vo]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
-  }
-  const out = silent.replace(/\.mp4$/, '-reels.mp4');
-  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', dur, '-movflags', '+faststart', out], { stdio: 'inherit' });
+  const out = mix(silent, parts, rec.dur, music, silent.replace(/\.mp4$/, '-reels.mp4'));
   sc.narration = parts.map(p => p.text).join(' ');
   fs.writeFileSync(path.join(OUT, 'seslendirme.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + (sc.caption ? '\n\n--- Açıklama ---\n' + sc.caption : ''));
   return out;
 }
 
-async function upload(file, sc) {
+async function upload(file, sc, silent) {
   if (!ADMIN || !TOKEN) { log('HD_ADMIN/HD_TOKEN yok: yalnızca kaydedildi →', file); return; }
   const fd = new FormData();
   fd.append('video', new Blob([fs.readFileSync(file)], { type: 'video/mp4' }), path.basename(file));
-  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', BASE_URL + sc.path); if (ISTEK) fd.append('istek', ISTEK);
+  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', BASE_URL + (sc.path || '')); if (ISTEK) fd.append('istek', ISTEK);
+  // sesi sonradan yeniden üretebilmek için: sessiz video + ses planı
+  if (silent && silent !== file && sc.plan) {
+    fd.append('sessiz', new Blob([fs.readFileSync(silent)], { type: 'video/mp4' }), 'sessiz.mp4');
+    fd.append('plan', JSON.stringify(sc.plan));
+  }
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) throw new Error('Yükleme başarısız: ' + j.error);
   log('Yüklendi:', j.file);
+}
+
+/** Yalnızca sesi yeniden üret: panelde düzeltilen metinlerle, sayfa yeniden kaydedilmeden */
+async function remix(sc) {
+  if (!ADMIN || !TOKEN) throw new Error('Panel adresi ya da anahtarı yok');
+  fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+  const r = await fetch(`${ADMIN}/${sc.sessiz}`);
+  if (!r.ok) throw new Error('Sessiz video indirilemedi: HTTP ' + r.status);
+  const silent = path.join(OUT, 'sessiz.mp4');
+  fs.writeFileSync(silent, Buffer.from(await r.arrayBuffer()));
+  const plan = sc.plan || {}, segs = (plan.segs || []).map(x => ({ t: Number(x.t) || 0, text: x.text || '' }));
+  log('Ses yeniden üretiliyor:', sc.title, '·', segs.filter(x => x.text).length, 'cümle');
+  const parts = await voices(segs);
+  const dur = Number(plan.dur) || 48;
+  const out = parts.length ? mix(silent, parts, dur, pickMusic(plan.music), path.join(OUT, 'reels.mp4')) : silent;
+  sc.narration = parts.map(p => p.text).join(' ');
+  sc.caption = ''; sc.hashtags = [];   // açıklama panelde kalır
+  await upload(out, sc, null);
 }
 
 /** Arka planda üretim: paneldeki Reels'i (render.js) başsız Chrome'da kaydettirir; sayfa videoyu kendisi yükler */
@@ -474,6 +526,7 @@ async function uret(sc) {
 try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
+  if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
   const sc = sc0;
   if (sc.site && typeof sc.site === 'object') {   // sitenin görünüm profili (panelden)
     P = Object.assign({}, PROFIL, sc.site, { sel: Object.assign({}, sc.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc.site.outro || {}) });
@@ -487,7 +540,7 @@ try {
   try { file = await narrate(rec, silent, sc); }
   catch (e) { log('Seslendirme yapılamadı, sessiz video yükleniyor:', e.message); }
   log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
-  await upload(file, sc);
+  await upload(file, sc, silent);
 } catch (e) {
   // panelde "hata" olarak görünsün
   if (ISTEK && ADMIN && TOKEN) {
