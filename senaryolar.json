@@ -1,11 +1,152 @@
 {
   "_aciklama": "Takvime bağlanılamazsa ya da Run workflow'da senaryo adı yazılırsa bunlar kullanılır. sel: data-anahtarlar (kaydet.mjs içindeki SEL) ya da CSS seçicisi; boşsa sayfadaki sıradaki başlık.",
-  "ruzgar": { "title": "Rüzgâr almayan koylar", "hook": "Bugün rüzgâr nerede yok?", "path": "/ruzgar-almayan-koylar/tr",
-    "steps": [ { "cap": "Bölgeni seç", "sel": "shelter" }, { "cap": "Rüzgârı arkadan alan koylar", "sel": "grid" }, { "cap": "Yarını da gör", "sel": ".dtab, .tabs" } ] },
-  "yuzme": { "title": "Bugün yüzmeye uygun", "hook": "Bugün denize nereye girilir?", "path": "/bugun-yuzmeye-uygun-plajlar/tr",
-    "steps": [ { "cap": "Her plaja 10 üzerinden puan", "sel": "swim" }, { "cap": "İl il en iyiler", "sel": "grid" } ] },
-  "deniz": { "title": "Deniz suyu sıcaklığı", "hook": "Deniz bugün kaç derece?", "path": "/deniz-suyu-sicakligi/tr",
-    "steps": [ { "cap": "İl il deniz sıcaklığı", "sel": "" }, { "cap": "En sıcak plajlar", "sel": "" }, { "cap": "Yurt dışı", "sel": "" } ] },
-  "plaj": { "title": "Plaj sayfası", "hook": "Gitmeden önce plajı gör", "path": "/kas-antalya-kaputas-plaji/tr",
-    "steps": [ { "cap": "Denizin bugünkü hâli", "sel": "today" }, { "cap": "Plajdakiler anlık bildiriyor", "sel": "report" }, { "cap": "Doluysa yakındakine geç", "sel": "near" } ] }
+  "ruzgar": {
+    "title": "Rüzgâr almayan koylar",
+    "hook": "Bugün rüzgâr nerede yok?",
+    "path": "/ruzgar-almayan-koylar/tr",
+    "steps": [
+      {
+        "cap": "Bölgeni seç",
+        "sel": "shelter"
+      },
+      {
+        "cap": "Rüzgârı arkadan alan koylar",
+        "sel": "grid"
+      },
+      {
+        "cap": "Yarını da gör",
+        "sel": ".dtab, .tabs"
+      }
+    ]
+  },
+  "yuzme": {
+    "title": "Bugün yüzmeye uygun",
+    "hook": "Bugün denize nereye girilir?",
+    "path": "/bugun-yuzmeye-uygun-plajlar/tr",
+    "steps": [
+      {
+        "cap": "Her plaja 10 üzerinden puan",
+        "sel": "swim"
+      },
+      {
+        "cap": "İl il en iyiler",
+        "sel": "grid"
+      }
+    ]
+  },
+  "deniz": {
+    "title": "Deniz suyu sıcaklığı",
+    "hook": "Deniz bugün kaç derece?",
+    "path": "/deniz-suyu-sicakligi/tr",
+    "steps": [
+      {
+        "cap": "İl il deniz sıcaklığı",
+        "sel": ""
+      },
+      {
+        "cap": "En sıcak plajlar",
+        "sel": ""
+      },
+      {
+        "cap": "Yurt dışı",
+        "sel": ""
+      }
+    ]
+  },
+  "plaj": {
+    "title": "Plaj sayfası",
+    "hook": "Gitmeden önce plajı gör",
+    "path": "/kas-antalya-kaputas-plaji/tr",
+    "steps": [
+      {
+        "cap": "Denizin bugünkü hâli",
+        "sel": "today"
+      },
+      {
+        "cap": "Plajdakiler anlık bildiriyor",
+        "sel": "report"
+      },
+      {
+        "cap": "Doluysa yakındakine geç",
+        "sel": "near"
+      }
+    ]
+  },
+  "arama": {
+    "title": "Aramadan plaja",
+    "hook": "Kaputaş'a gitmeden önce bak",
+    "path": "/homepage/tr",
+    "ozel": true,
+    "steps": [
+      {
+        "do": "yaz",
+        "text": "Kaputaş",
+        "cap": "Plajın adını yaz"
+      },
+      {
+        "do": "dokun",
+        "sel": "[role=option]",
+        "text": "Kaputaş",
+        "cap": "Listeden seç"
+      },
+      {
+        "do": "bolum",
+        "sel": "today",
+        "cap": "Denizin bugünkü hâli"
+      },
+      {
+        "do": "bolum",
+        "sel": "report",
+        "cap": "Plajdakiler ne diyor?"
+      },
+      {
+        "do": "bolum",
+        "sel": "reviews",
+        "cap": "Yorumlar"
+      }
+    ]
+  },
+  "kiyas": {
+    "title": "Kaputaş mı Kleopatra mı?",
+    "hook": "Kaputaş mı, Kleopatra mı?",
+    "path": "/kas-antalya-kaputas-plaji/tr",
+    "ozel": true,
+    "steps": [
+      {
+        "do": "bolum",
+        "sel": "today",
+        "cap": "Kaputaş'ta deniz bugün"
+      },
+      {
+        "do": "git",
+        "path": "/alanya-antalya-kleopatra-plaji/tr",
+        "cap": "Kleopatra'ya geçelim"
+      },
+      {
+        "do": "bolum",
+        "sel": "today",
+        "cap": "Kleopatra'da deniz bugün"
+      },
+      {
+        "do": "git",
+        "path": "/karsilastir/tr?p=kas-antalya-kaputas-plaji,alanya-antalya-kleopatra-plaji",
+        "cap": "Yan yana koyalım"
+      },
+      {
+        "do": "kaydir",
+        "px": 600,
+        "cap": "Puan ve deniz"
+      },
+      {
+        "do": "kaydir",
+        "px": 700,
+        "cap": "Özellikler"
+      },
+      {
+        "do": "kaydir",
+        "px": 700,
+        "cap": "Hangisi sana uygun?"
+      }
+    ]
+  }
 }

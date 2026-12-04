@@ -33,7 +33,7 @@ const SEL = {
   results: '#results', map: '.map, [data-map]', now: '.bnow', faq: '#sss', kisaca: '.locfacts', alerts: '.localert',
   shelter: '.shl, main .grid', swim: '.dtab__wrap, .swimlist', airport: '.ap__list', apfacts: '.ap__facts', prices: '.bpp__list',
   been: '.been__stats', pom: '.pom__img, #pom-h', bulten: '#bulten', loctoday: '.loctoday', live: '.bzlive', chips: '.chips',
-  fpg: '.fpg__nav', grid: 'main .grid', bvid: '.bvid',
+  fpg: '.fpg__nav', grid: 'main .grid', bvid: '.bvid', cmp: '.cmp', search: 'input[type="search"]',
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -142,7 +142,7 @@ async function record(sc) {
   await startCast();
   const t0 = Date.now() / 1000;
   const elapsed = () => Date.now() / 1000 - t0;
-  const OUTRO = 3.4, TARGET = Math.max(20, Number(process.env.SURE || 48));
+  const OUTRO = 3.4, TARGET = Math.max(15, Number(sc.sure || process.env.SURE || 48));
   const left = () => TARGET - OUTRO - elapsed();
   // seslendirme için zaman çizelgesi: hangi saniyede ekranda ne var
   const marks = [];
@@ -192,15 +192,83 @@ async function record(sc) {
     return true;
   };
 
-  // 1) günün senaryosu
-  for (const st of sc.steps || []) {
-    if (!(await step(st.cap, st.sel))) await step(st.cap, '');
-  }
+  /** Yeni sayfaya geçildiğinde: hazırlık + ekran akışını sürdür */
+  const arrived = async () => { await prep(); await startCast().catch(() => {}); visited.clear(); };
+  /** Metne ya da seçiciye göre görünür bir öğe bul (bağlantı, düğme, öneri listesi) */
+  const findEl = (sel, text) => page.evaluate(({ sel, text, SEL }) => {
+    const vis = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
+    let list = [];
+    if (sel) { try { list = [...document.querySelectorAll(SEL[sel] || sel)]; } catch (e) {} }
+    else list = [...document.querySelectorAll('a, button, [role="option"], [role="tab"], li[data-value], label, summary')];
+    const norm = s => String(s || '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
+    const t = norm(text);
+    let el = list.filter(vis).find(e => !t || norm(e.innerText || e.value || e.getAttribute('aria-label')).includes(t));
+    if (!el && t) el = [...document.querySelectorAll('a, button')].filter(vis).find(e => norm(e.innerText).includes(t));
+    if (!el) return null;
+    el.dataset.hdxId = el.dataset.hdxId || String(Math.random()).slice(2);
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return el.dataset.hdxId;
+  }, { sel: sel || '', text: text || '', SEL });
+  const center = id => page.evaluate(id => { const r = document.querySelector(`[data-hdx-id="${id}"]`).getBoundingClientRect(); return { x: r.left + Math.min(r.width, 280) / 2, y: r.top + Math.min(r.height, 60) / 2 }; }, id);
+
+  /** Senaryo adımı: git / yaz / dokun / bolum / kaydir / bekle (eski biçim: {cap, sel} = bolum) */
+  const run = async st => {
+    const doo = st.do || 'bolum';
+    if (st.cap && doo !== 'bolum') await page.evaluate(t => window.__hdx.cap(t), st.cap);
+    if (doo === 'git') {
+      mark((st.cap ? `Üstte yazı: "${st.cap}". ` : '') + 'Sayfaya geçiliyor: ' + st.path);
+      await page.goto(SITE + st.path, { waitUntil: 'load', timeout: 60000 }).catch(() => {});
+      await arrived();
+      if (st.cap) await page.evaluate(t => window.__hdx.cap(t), st.cap);
+      mark('Sayfa açıldı: ' + await page.evaluate(() => ((document.querySelector('h1') || {}).innerText || document.title) + ' — ' + ((document.querySelector('main') || document.body).innerText || '').replace(/\s+/g, ' ').slice(0, 220)));
+      await sleep(2200);
+    } else if (doo === 'yaz') {
+      const sel = st.sel || 'input[type="search"], input[name="q"]';
+      const id = await findEl(sel, '');
+      if (!id) { log('Yazılacak kutu bulunamadı:', sel); return; }
+      await sleep(700);
+      const c = await center(id);
+      await page.evaluate(({ x, y }) => window.__hdx.tap(x, y), c);
+      await page.click(`[data-hdx-id="${id}"]`).catch(() => {});
+      mark(`${st.cap ? 'Üstte yazı: "' + st.cap + '". ' : ''}Arama kutusuna "${st.text}" yazılıyor`);
+      await page.keyboard.type(String(st.text || ''), { delay: 140 });
+      await sleep(1800);   // öneri listesi açılsın
+    } else if (doo === 'dokun') {
+      const id = await findEl(st.sel || '', st.text || '');
+      if (!id) { log('Dokunulacak öğe bulunamadı:', st.sel || st.text); return; }
+      await sleep(800);
+      const c = await center(id);
+      mark(`${st.cap ? 'Üstte yazı: "' + st.cap + '". ' : ''}"${st.text || st.sel}" öğesine dokunuluyor`);
+      await page.evaluate(({ x, y }) => window.__hdx.tap(x, y), c);
+      await sleep(600);
+      const before = page.url();
+      await Promise.all([page.waitForLoadState('load', { timeout: 15000 }).catch(() => {}), page.click(`[data-hdx-id="${id}"]`, { timeout: 5000 }).catch(() => {})]);
+      await sleep(900);
+      if (page.url() !== before) {
+        await arrived();
+        if (st.cap) await page.evaluate(t => window.__hdx.cap(t), st.cap);
+        mark('Yeni sayfa açıldı: ' + await page.evaluate(() => ((document.querySelector('h1') || {}).innerText || document.title) + ' — ' + ((document.querySelector('.bhero, main') || document.body).innerText || '').replace(/\s+/g, ' ').slice(0, 220)));
+      }
+      await sleep(1800);
+    } else if (doo === 'kaydir') {
+      mark((st.cap ? `Üstte yazı: "${st.cap}". ` : '') + 'Sayfa aşağı kaydırılıyor: ' + await page.evaluate(() => [...document.querySelectorAll('main h2')].filter(h => { const r = h.getBoundingClientRect(); return r.top > innerHeight * 0.3 && r.top < innerHeight * 2; }).map(h => h.innerText).slice(0, 3).join(', ')));
+      // sayfa altbilgisine kaymasın: ana içeriğin sonunda dur
+      await page.evaluate(px => { const m = document.querySelector('main'); const end = m ? m.getBoundingClientRect().bottom + scrollY - innerHeight * 0.85 : 1e9; return window.__hdx.scroll(Math.min(scrollY + px, Math.max(scrollY, end)), 2400); }, Number(st.px) || 700);
+      await sleep(1200);
+    } else if (doo === 'bekle') {
+      await sleep(Math.min(8, Math.max(0.5, Number(st.sn) || 2)) * 1000);
+    } else {
+      if (!(await step(st.cap, st.sel))) await step(st.cap, '');
+    }
+  };
+
+  // 1) senaryo
+  for (const st of sc.steps || []) await run(st);
 
   // 2) süre dolmadıysa bir plaja (ya da listedeki ilk bağlantıya) gir ve o sayfayı gez
   const BEACH = [['Havadan görünüm', 'bvid'], ['Denizin bugünkü hâli', 'today'], ['Plajdakiler anlık bildiriyor', 'report'], ['Şu an plajda', 'now'],
     ['Fotoğraflar', 'gallery'], ['Gidenler ne diyor?', 'reviews'], ['Doluysa yakındakine geç', 'near'], ['Sık sorulanlar', 'faq']];
-  for (let hop = 0; hop < 2 && left() > 14; hop++) {
+  for (let hop = 0; hop < 2 && left() > 14 && !sc.ozel; hop++) {
     const link = await page.evaluate(() => {
       const a = document.querySelector('.card__title a') || [...document.querySelectorAll('main .grid a[href^="/"], main ol a[href^="/"], main ul a[href^="/"]')]
         .find(x => x.getBoundingClientRect().height > 10 && !/\/(homepage|blog|faq)\//.test(x.getAttribute('href')));
