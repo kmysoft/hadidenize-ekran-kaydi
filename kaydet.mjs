@@ -1,11 +1,12 @@
-// hadidenize.com — gerçek ekran kaydı (Instagram Reels, 1080x1920)
+// hadidenize.com / otokiyas.tr — gerçek ekran kaydı (Instagram Reels, 1080x1920)
+// Site görünümü (renkler, yazılar, bölüm seçicileri) panelin gönderdiği senaryodaki "site" alanından gelir; yoksa hadidenize varsayılanları.
 // Sayfayı telefon boyutunda açar, günün senaryosundaki bölümlere yumuşakça kayar, üstte kısa yazılar gösterir,
 // Chrome'un ekran akışından kareleri alır ve ffmpeg ile MP4'e çevirir; sonra yönetim paneline yükler.
 //
 // Ortam değişkenleri:
 //   HD_ADMIN  yönetim paneli adresi (ör. https://www.hadidenize.com/admin)   — yoksa yalnızca out/ klasörüne kaydeder
 //   HD_TOKEN  paneldeki "Ekran kayıtları" sayfasındaki anahtar
-//   HD_SITE   site adresi (varsayılan https://www.hadidenize.com)
+//   HD_SITE   site adresi (varsayılan https://www.hadidenize.com; panel senaryoda site.url ile değiştirebilir)
 //   GUN       takvim günü (YYYY-AA-GG), SENARYO  senaryolar.json içinden ad, SURE  en az kaç saniye (varsayılan 48)
 //   CHROME    (yerel deneme) Chrome'un yolu
 import fs from 'node:fs';
@@ -23,6 +24,7 @@ const SITE = (process.env.HD_SITE || 'https://www.hadidenize.com').replace(/\/+$
 const trDate = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);   // Türkiye günü
 const GUN = /^\d{4}-\d{2}-\d{2}$/.test(process.env.GUN || '') ? process.env.GUN : trDate();
 const ISTEK = /^[a-f0-9]{6,20}$/.test(process.env.ISTEK || '') ? process.env.ISTEK : '';   // panelden gelen kayıt isteği
+let BASE_URL = SITE;
 const OUT = path.resolve('out');
 const W = 390, H = 693, DSF = 1080 / 390;   // 9:16, kareler 1080x1920
 
@@ -35,6 +37,16 @@ const SEL = {
   been: '.been__stats', pom: '.pom__img, #pom-h', bulten: '#bulten', loctoday: '.loctoday', live: '.bzlive', chips: '.chips',
   fpg: '.fpg__nav', grid: 'main .grid', bvid: '.bvid', cmp: '.cmp', search: 'input[type="search"]',
 };
+
+// Sitenin görünüm profili: renkler, giriş/kapanış yazıları, bölüm seçicileri. Panel senaryoda "site" ile değiştirir.
+// Seçici "h:Metin" ise o metni içeren başlık (h1–h6) bulunur (sınıf adı bilinmeyen sitelerde).
+const PROFIL = {
+  brand: 'hadidenize.com', sub: 'Sitenin gerçek ekranı', font: 'Manrope,system-ui,sans-serif',
+  c1: '#0A5174', c2: '#06344D', c3: '#03202F', k: '#8FD3F2', acc: '#F38209', accRgb: '243,130,9', capAcc: '#FFD27A',
+  outro: { k: 'Kaydet', h: 'Tatilde lazım olacak', s: 'Her gün güncel deniz, dalga ve plaj bilgisi', p: 'hadidenize.com · link profilde' },
+  sel: SEL, heads: 'main h2, main h3', header: '.site-head', hop: true, hide: '.cookie, #cookie, [data-cookie], .skip', ua: 'hadidenize-kayit',
+};
+let P = PROFIL;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -54,31 +66,32 @@ async function scenario() {
       log('Takvimden senaryo alınamadı:', j.error || ('HTTP ' + r.status), '— yedek senaryo kullanılıyor');
     } catch (e) { log('Panele bağlanılamadı (HD_ADMIN doğru mu?):', e.message, '— yedek senaryo kullanılıyor'); }
   }
+  if (!/hadidenize/.test(SITE)) throw new Error('Bu site için yedek senaryo yok: kaydı panelden başlatın.');
   const keys = Object.keys(local).filter(k => !k.startsWith('_'));
   const k = keys[new Date(GUN).getDate() % keys.length];
   return Object.assign({ date: GUN, caption: local[k].hook + '\n\nhadidenize.com — link profilde.' }, local[k]);
 }
 
 /** Sayfaya yazı, dokunma ve vurgu katmanlarını ekler */
-function overlayScript() {
+function overlayScript(P) {
   const css = `
   #hdx-cap{position:fixed;left:50%;top:92px;transform:translate(-50%,-12px);z-index:2147483646;max-width:340px;width:max-content;
-    background:#0A5174;color:#fff;font:800 19px/1.25 Manrope,system-ui,sans-serif;padding:12px 18px;border-radius:16px;text-align:center;
+    background:${P.c1};color:#fff;font:800 19px/1.25 ${P.font};padding:12px 18px;border-radius:16px;text-align:center;
     box-shadow:0 10px 30px rgba(3,32,47,.35);opacity:0;transition:opacity .35s,transform .35s;pointer-events:none}
   #hdx-cap.on{opacity:1;transform:translate(-50%,0)}
-  #hdx-cap b{color:#FFD27A}
+  #hdx-cap b{color:${P.capAcc}}
   #hdx-full{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:34px;
-    background:linear-gradient(160deg,#0A5174,#06344D 60%,#03202F);color:#fff;text-align:center;font-family:Manrope,system-ui,sans-serif;
+    background:linear-gradient(160deg,${P.c1},${P.c2} 60%,${P.c3});color:#fff;text-align:center;font-family:${P.font};
     transition:opacity .5s;pointer-events:none}
   #hdx-full.off{opacity:0}
-  #hdx-full .k{font:800 15px/1 Manrope,system-ui;letter-spacing:.14em;color:#8FD3F2;text-transform:uppercase}
-  #hdx-full .h{font:800 34px/1.15 Manrope,system-ui}
-  #hdx-full .s{font:700 17px/1.4 Manrope,system-ui;color:rgba(255,255,255,.8)}
-  #hdx-full .p{margin-top:10px;background:#F38209;color:#fff;font:800 18px/1 Manrope,system-ui;padding:14px 22px;border-radius:999px}
-  .hdx-tap{position:fixed;z-index:2147483646;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(243,130,9,.45);
-    border:3px solid #F38209;pointer-events:none;animation:hdxTap .9s ease-out forwards}
+  #hdx-full .k{font:800 15px/1 ${P.font};letter-spacing:.14em;color:${P.k};text-transform:uppercase}
+  #hdx-full .h{font:800 34px/1.15 ${P.font}}
+  #hdx-full .s{font:700 17px/1.4 ${P.font};color:rgba(255,255,255,.8)}
+  #hdx-full .p{margin-top:10px;background:${P.acc};color:#fff;font:800 18px/1 ${P.font};padding:14px 22px;border-radius:999px}
+  .hdx-tap{position:fixed;z-index:2147483646;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(${P.accRgb},.45);
+    border:3px solid ${P.acc};pointer-events:none;animation:hdxTap .9s ease-out forwards}
   @keyframes hdxTap{0%{transform:scale(.4);opacity:1}70%{transform:scale(1.25);opacity:.9}100%{transform:scale(1.6);opacity:0}}
-  .hdx-hl{outline:3px solid #F38209!important;outline-offset:4px;border-radius:14px;box-shadow:0 0 0 10px rgba(243,130,9,.18)!important;transition:outline-color .3s}
+  .hdx-hl{outline:3px solid ${P.acc}!important;outline-offset:4px;border-radius:14px;box-shadow:0 0 0 10px rgba(${P.accRgb},.18)!important;transition:outline-color .3s}
   `;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   const cap = document.createElement('div'); cap.id = 'hdx-cap'; document.body.appendChild(cap);
@@ -86,13 +99,24 @@ function overlayScript() {
   window.__hdx = {
     full(html) { let f = document.getElementById('hdx-full'); if (!f) { f = document.createElement('div'); f.id = 'hdx-full'; document.body.appendChild(f); } f.innerHTML = html; f.classList.remove('off'); },
     fullOff() { const f = document.getElementById('hdx-full'); if (f) f.classList.add('off'); },
-    cap(t) { cap.classList.remove('on'); setTimeout(() => { cap.textContent = t; cap.classList.add('on'); }, t ? 180 : 0); if (!t) cap.textContent = ''; },
+    cap(t) { cap.classList.remove('on'); if (t) setTimeout(() => { cap.textContent = t; cap.classList.add('on'); }, 180); },
     scroll(y, ms) {
       return new Promise(res => {
         const y0 = scrollY, max = document.documentElement.scrollHeight - innerHeight, to = Math.max(0, Math.min(max, y)), t0 = performance.now();
         const f = now => { const p = Math.min(1, (now - t0) / ms); scrollTo(0, y0 + (to - y0) * ease(p)); p < 1 ? requestAnimationFrame(f) : res(); };
         requestAnimationFrame(f);
       });
+    },
+    // seçici ya da "h:Başlık metni" → görünür ilk öğe
+    find(q, all) {
+      q = String(q || '');
+      if (q.startsWith('h:')) {
+        const t = q.slice(2).toLocaleLowerCase('tr').trim();
+        const l = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(h => !h.closest('footer') && h.innerText.toLocaleLowerCase('tr').includes(t));
+        return all ? l : l[0] || null;
+      }
+      let l = []; try { l = [...document.querySelectorAll(q)]; } catch (e) {}
+      return all ? l : l[0] || null;
     },
     tap(x, y) { const d = document.createElement('div'); d.className = 'hdx-tap'; d.style.left = x + 'px'; d.style.top = y + 'px'; document.body.appendChild(d); setTimeout(() => d.remove(), 1000); },
   };
@@ -104,7 +128,7 @@ async function record(sc) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--hide-scrollbars'] });
   const ctx = await browser.newContext({
     viewport: { width: W, height: H }, deviceScaleFactor: DSF, isMobile: true, hasTouch: true, locale: 'tr-TR', timezoneId: 'Europe/Istanbul',
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 hadidenize-kayit',
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 ' + P.ua,
   });
   // kayıt ziyaret sayılmasın; reklam ve istatistik betikleri yüklenmesin
   await ctx.addInitScript(() => { try { localStorage.setItem('umami.disabled', '1'); localStorage.setItem('cookie_ok', '1'); } catch (e) {} });
@@ -113,20 +137,20 @@ async function record(sc) {
 
   /** Sayfa açılınca: görselleri hemen yükle, çerez kutusunu gizle, yazı/dokunma katmanını ekle */
   const prep = async () => {
-    await page.evaluate(async () => {
+    await page.evaluate(async hide => {
       document.querySelectorAll('img[loading="lazy"]').forEach(i => { i.loading = 'eager'; });
-      document.querySelectorAll('.cookie, #cookie, [data-cookie], .skip').forEach(n => { n.style.display = 'none'; });
+      document.querySelectorAll(hide).forEach(n => { if (n !== document.body && n !== document.documentElement) n.style.display = 'none'; });
       try { await document.fonts.ready; } catch (e) {}
-    });
+    }, P.hide);
     await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
-    if (!(await page.evaluate(() => !!window.__hdx))) await page.evaluate(overlayScript);
+    if (!(await page.evaluate(() => !!window.__hdx))) await page.evaluate(overlayScript, P);
   };
-  const url = SITE + sc.path;
+  const url = BASE_URL + sc.path;
   log('Açılıyor:', url);
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
   await prep();
   const hook = sc.hook || sc.title;
-  await page.evaluate(h => window.__hdx.full(`<div class="k">hadidenize.com</div><div class="h">${h}</div><div class="s">Sitenin gerçek ekranı</div>`), esc(hook));
+  await page.evaluate(([h, b, s]) => window.__hdx.full(`<div class="k">${b}</div><div class="h">${h}</div><div class="s">${s}</div>`), [esc(hook), esc(P.brand), esc(P.sub)]);
   await sleep(500);
 
   // --- Chrome ekran akışı: her değişen kare zaman damgasıyla ---
@@ -157,23 +181,25 @@ async function record(sc) {
   const visited = new Set();   // aynı bölüme iki kez gitme
   /** Bir bölüme kayar, vurgular, "dokunur" ve bekler. sel boşsa sıradaki başlık. Bulursa true */
   const step = async (cap, sel, hold = 3000) => {
-    const box = await page.evaluate(({ sel, SEL, seen }) => {
+    const box = await page.evaluate(({ sel, SEL, seen, heads, header }) => {
       const ok = el => el && el.getBoundingClientRect().height > 4 && !seen.includes(el.dataset.hdxId || '');
       let el = null;
       for (const k of String(sel || '').split('|').filter(Boolean)) {
-        const q = SEL[k] || k; let c = null; try { c = document.querySelector(q); } catch (e) {}
-        if (ok(c)) { el = c; break; }
+        const c = window.__hdx.find(SEL[k] || k, true).find(ok);
+        if (c) { el = c; break; }
       }
-      if (!el && !sel) el = [...document.querySelectorAll('main h2, main h3')].find(h => h.getBoundingClientRect().top + scrollY > scrollY + 60 && ok(h)) || null;
+      if (!el && !sel) el = [...document.querySelectorAll(heads)].find(h => !h.closest('footer') && h.getBoundingClientRect().top > 60 && ok(h)) || null;
       if (!el) return null;
       el.dataset.hdxId = el.dataset.hdxId || String(Math.random()).slice(2);
       document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl'));
-      const r = el.getBoundingClientRect(), head = document.querySelector('.site-head');
-      const hh = head ? head.getBoundingClientRect().height : 56;
-      const box = el.matches('h2,h3') && el.parentElement ? el.parentElement : el;
-      return { y: r.top + scrollY - hh - 70, h: r.height, id: el.dataset.hdxId, text: (el.matches('h2,h3') ? el.textContent : '').trim().replace(/\s+/g, ' ').slice(0, 48),
+      const r = el.getBoundingClientRect(), head = header ? document.querySelector(header) : null;
+      const hp = head ? getComputedStyle(head).position : '';
+      const hh = head && (hp === 'fixed' || hp === 'sticky') ? head.getBoundingClientRect().height : 0;
+      const isH = el.matches('h1,h2,h3,h4,h5,h6');
+      const box = isH && el.parentElement ? el.parentElement : el;
+      return { y: r.top + scrollY - hh - 100, h: isH ? box.getBoundingClientRect().height : r.height, id: el.dataset.hdxId, text: (isH ? el.textContent : '').trim().replace(/\s+/g, ' ').slice(0, 48),
         snip: (box.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 260) };
-    }, { sel, SEL, seen: [...visited] });
+    }, { sel, SEL: P.sel, seen: [...visited], heads: P.heads, header: P.header });
     if (!box) return false;
     visited.add(box.id);
     mark(`Üstte yazı: "${cap || box.text}". Bölümde görünen: ${box.snip}`);
@@ -182,7 +208,9 @@ async function record(sc) {
     await sleep(400);
     await page.evaluate(id => {
       const el = document.querySelector(`[data-hdx-id="${id}"]`); if (!el) return;
-      el.classList.add('hdx-hl');
+      // başlıksa çevresindeki kartı vurgula (kart ekrandan büyük değilse)
+      const par = el.parentElement, big = !par || par.matches('main, body, article') || par.getBoundingClientRect().height > innerHeight * 1.2;
+      (el.matches('h1,h2,h3,h4,h5,h6') && !big ? par : el).classList.add('hdx-hl');
       const t = el.querySelector('button, a, [role="tab"], label') || el, r = t.getBoundingClientRect();
       window.__hdx.tap(Math.min(innerWidth - 30, Math.max(30, r.left + Math.min(r.width, 300) / 2)), Math.min(innerHeight - 60, Math.max(140, r.top + Math.min(r.height, 80) / 2)));
     }, box.id);
@@ -198,7 +226,7 @@ async function record(sc) {
   const findEl = (sel, text) => page.evaluate(({ sel, text, SEL }) => {
     const vis = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
     let list = [];
-    if (sel) { try { list = [...document.querySelectorAll(SEL[sel] || sel)]; } catch (e) {} }
+    if (sel) list = window.__hdx.find(SEL[sel] || sel, true);
     else list = [...document.querySelectorAll('a, button, [role="option"], [role="tab"], li[data-value], label, summary')];
     const norm = s => String(s || '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
     const t = norm(text);
@@ -208,7 +236,7 @@ async function record(sc) {
     el.dataset.hdxId = el.dataset.hdxId || String(Math.random()).slice(2);
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     return el.dataset.hdxId;
-  }, { sel: sel || '', text: text || '', SEL });
+  }, { sel: sel || '', text: text || '', SEL: P.sel });
   const center = id => page.evaluate(id => { const r = document.querySelector(`[data-hdx-id="${id}"]`).getBoundingClientRect(); return { x: r.left + Math.min(r.width, 280) / 2, y: r.top + Math.min(r.height, 60) / 2 }; }, id);
 
   /** Senaryo adımı: git / yaz / dokun / bolum / kaydir / bekle (eski biçim: {cap, sel} = bolum) */
@@ -217,7 +245,7 @@ async function record(sc) {
     if (st.cap && doo !== 'bolum') await page.evaluate(t => window.__hdx.cap(t), st.cap);
     if (doo === 'git') {
       mark((st.cap ? `Üstte yazı: "${st.cap}". ` : '') + 'Sayfaya geçiliyor: ' + st.path);
-      await page.goto(SITE + st.path, { waitUntil: 'load', timeout: 60000 }).catch(() => {});
+      await page.goto(BASE_URL + st.path, { waitUntil: 'load', timeout: 60000 }).catch(() => {});
       await arrived();
       if (st.cap) await page.evaluate(t => window.__hdx.cap(t), st.cap);
       mark('Sayfa açıldı: ' + await page.evaluate(() => ((document.querySelector('h1') || {}).innerText || document.title) + ' — ' + ((document.querySelector('main') || document.body).innerText || '').replace(/\s+/g, ' ').slice(0, 220)));
@@ -268,7 +296,7 @@ async function record(sc) {
   // 2) süre dolmadıysa bir plaja (ya da listedeki ilk bağlantıya) gir ve o sayfayı gez
   const BEACH = [['Havadan görünüm', 'bvid'], ['Denizin bugünkü hâli', 'today'], ['Plajdakiler anlık bildiriyor', 'report'], ['Şu an plajda', 'now'],
     ['Fotoğraflar', 'gallery'], ['Gidenler ne diyor?', 'reviews'], ['Doluysa yakındakine geç', 'near'], ['Sık sorulanlar', 'faq']];
-  for (let hop = 0; hop < 2 && left() > 14 && !sc.ozel; hop++) {
+  for (let hop = 0; hop < 2 && left() > 14 && !sc.ozel && P.hop; hop++) {
     const link = await page.evaluate(() => {
       const a = document.querySelector('.card__title a') || [...document.querySelectorAll('main .grid a[href^="/"], main ol a[href^="/"], main ul a[href^="/"]')]
         .find(x => x.getBoundingClientRect().height > 10 && !/\/(homepage|blog|faq)\//.test(x.getAttribute('href')));
@@ -296,11 +324,20 @@ async function record(sc) {
 
   // 3) hâlâ kısa ise sayfadaki başlıkları sırayla gez
   for (let n = 0; n < 12 && left() > 4.5; n++) { if (!(await step('', ''))) break; }
+  // 4) süre hâlâ dolmadıysa: başa dön ve sayfayı yavaşça baştan sona gez (boş bekleme olmasın)
+  if (left() > 7) {
+    await page.evaluate(() => { window.__hdx.cap('Tüm detaylar tek sayfada'); document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')); });
+    await page.evaluate(() => window.__hdx.scroll(0, 1800)); await sleep(1900);
+    mark('Sayfa baştan sona kaydırılıyor: ' + await page.evaluate(h => [...document.querySelectorAll(h)].filter(x => !x.closest('footer')).map(x => x.innerText.trim()).slice(0, 6).join(', '), P.heads));
+    await page.evaluate(([t, ms]) => { const m = document.querySelector('main') || document.body; const end = Math.max(0, m.getBoundingClientRect().bottom + scrollY - innerHeight * 1.05); return window.__hdx.scroll(Math.min(end, document.documentElement.scrollHeight - innerHeight), ms); }, [0, Math.max(2000, (left() - 1) * 1000)]);
+  }
   if (left() > 0) { await page.evaluate(() => window.__hdx.scroll(0, 2200)); await sleep(Math.max(0, left()) * 1000); }
 
   await page.evaluate(() => { window.__hdx.cap(''); document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')); });
-  mark('Kapanış kartı: Kaydet, tatilde lazım olacak. hadidenize.com, link profilde');
-  await page.evaluate(() => window.__hdx.full(`<div class="k">Kaydet</div><div class="h">Tatilde lazım olacak</div><div class="s">Her gün güncel deniz, dalga ve plaj bilgisi</div><div class="p">hadidenize.com · link profilde</div>`));
+  const O = P.outro;
+  mark(`Kapanış kartı: ${O.k}, ${O.h}. ${O.p}`);
+  await page.evaluate(o => window.__hdx.full(`<div class="k">${o.k}</div><div class="h">${o.h}</div><div class="s">${o.s}</div><div class="p">${o.p}</div>`),
+    { k: esc(O.k), h: esc(O.h), s: esc(O.s), p: esc(O.p) });
   await sleep(OUTRO * 1000);
   const t1 = Date.now() / 1000;
   await cdp.send('Page.stopScreencast').catch(() => {});
@@ -402,7 +439,7 @@ async function upload(file, sc) {
   if (!ADMIN || !TOKEN) { log('HD_ADMIN/HD_TOKEN yok: yalnızca kaydedildi →', file); return; }
   const fd = new FormData();
   fd.append('video', new Blob([fs.readFileSync(file)], { type: 'video/mp4' }), path.basename(file));
-  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', SITE + sc.path); if (ISTEK) fd.append('istek', ISTEK);
+  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', BASE_URL + sc.path); if (ISTEK) fd.append('istek', ISTEK);
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) throw new Error('Yükleme başarısız: ' + j.error);
@@ -417,7 +454,7 @@ async function uret(sc) {
   page.on('console', m => { const t = m.text(); if (t.startsWith('[uretim]')) log(t); });
   page.on('pageerror', e => log('Sayfa hatası:', e.message));
   await page.goto(`${ADMIN}/ig/uretim.php?id=${sc.id}&t=${sc.t}`, { waitUntil: 'load', timeout: 60000 });
-  await page.waitForFunction(() => window.__uretim, null, { timeout: 15 * 60000, polling: 1000 });
+  await page.waitForFunction(() => window.__uretim, null, { timeout: Math.max(5, Math.min(55, Number(sc.bekle) || 15)) * 60000, polling: 1000 });
   const res = await page.evaluate(() => window.__uretim);
   await browser.close();
   if (res !== 'tamam') throw new Error(res);
@@ -429,6 +466,10 @@ try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   const sc = sc0;
+  if (sc.site && typeof sc.site === 'object') {   // sitenin görünüm profili (panelden)
+    P = Object.assign({}, PROFIL, sc.site, { sel: Object.assign({}, sc.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc.site.outro || {}) });
+    if (sc.site.url) BASE_URL = String(sc.site.url).replace(/\/+$/, '');
+  }
   log('Senaryo:', sc.title, '·', sc.path, '·', (sc.steps || []).length, 'adım');
   const rec = await record(sc);
   const silent = encode(rec, `${sc.date || GUN}-kayit.mp4`);
