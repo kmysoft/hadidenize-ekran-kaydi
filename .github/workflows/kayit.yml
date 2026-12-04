@@ -1,0 +1,39 @@
+# Her sabah 08:00 (Türkiye) sitenin gerçek ekran kaydını çeker ve yönetim paneline yükler.
+# Elle denemek için: Actions → "Ekran kaydı" → Run workflow
+name: Ekran kaydı
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+    inputs:
+      gun:
+        description: 'Takvim günü (YYYY-AA-GG). Boş = bugün'
+        required: false
+      senaryo:
+        description: 'senaryolar.json içinden bir senaryo adı. Boş = günün takvimi'
+        required: false
+jobs:
+  kayit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get install -y ffmpeg fonts-noto-color-emoji
+      - name: Kaydet ve yükle
+        run: node kaydet.mjs
+        env:
+          HD_TOKEN: ${{ secrets.HD_TOKEN }}
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+          GUN: ${{ inputs.gun }}
+          SENARYO: ${{ inputs.senaryo }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-kaydi
+          path: out/*.mp4
+          retention-days: 7
