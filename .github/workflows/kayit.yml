@@ -1,5 +1,5 @@
 # Her sabah 08:00 (Türkiye) sitenin gerçek ekran kaydını çeker ve yönetim paneline yükler.
-# Elle denemek için: Actions → "Ekran kaydı" → Run workflow
+# Panelden "Siteden video kaydı al" ya da Actions → "Ekran kaydı" → Run workflow ile de çalışır.
 name: Ekran kaydı
 on:
   schedule:
@@ -12,15 +12,18 @@ on:
       senaryo:
         description: 'senaryolar.json içinden bir senaryo adı. Boş = günün takvimi'
         required: false
+      istek:
+        description: 'Panelden gelen kayıt isteği (elle doldurmayın)'
+        required: false
 jobs:
   kayit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: sudo apt-get install -y ffmpeg fonts-noto-color-emoji
@@ -31,6 +34,8 @@ jobs:
           HD_ADMIN: ${{ secrets.HD_ADMIN }}
           GUN: ${{ inputs.gun }}
           SENARYO: ${{ inputs.senaryo }}
+          ISTEK: ${{ inputs.istek }}
+          SURE: 48
       - uses: actions/upload-artifact@v4
         if: always()
         with:
