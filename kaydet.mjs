@@ -409,8 +409,26 @@ async function upload(file, sc) {
   log('Yüklendi:', j.file);
 }
 
+/** Arka planda üretim: paneldeki Reels'i (render.js) başsız Chrome'da kaydettirir; sayfa videoyu kendisi yükler */
+async function uret(sc) {
+  if (!ADMIN) throw new Error('HD_ADMIN yok');
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+  const page = await (await browser.newContext({ viewport: { width: 420, height: 760 } })).newPage();
+  page.on('console', m => { const t = m.text(); if (t.startsWith('[uretim]')) log(t); });
+  page.on('pageerror', e => log('Sayfa hatası:', e.message));
+  await page.goto(`${ADMIN}/ig/uretim.php?id=${sc.id}&t=${sc.t}`, { waitUntil: 'load', timeout: 60000 });
+  await page.waitForFunction(() => window.__uretim, null, { timeout: 15 * 60000, polling: 1000 });
+  const res = await page.evaluate(() => window.__uretim);
+  await browser.close();
+  if (res !== 'tamam') throw new Error(res);
+  if (ISTEK) { const fd = new FormData(); fd.append('istek', ISTEK); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd }).catch(() => {}); }
+  log('Üretim tamam: içerik #' + sc.id);
+}
+
 try {
-  const sc = await scenario();
+  const sc0 = await scenario();
+  if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
+  const sc = sc0;
   log('Senaryo:', sc.title, '·', sc.path, '·', (sc.steps || []).length, 'adım');
   const rec = await record(sc);
   const silent = encode(rec, `${sc.date || GUN}-kayit.mp4`);
