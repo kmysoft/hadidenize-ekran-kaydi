@@ -33,7 +33,7 @@ const SEL = {
   results: '#results', map: '.map, [data-map]', now: '.bnow', faq: '#sss', kisaca: '.locfacts', alerts: '.localert',
   shelter: '.shl, main .grid', swim: '.dtab__wrap, .swimlist', airport: '.ap__list', apfacts: '.ap__facts', prices: '.bpp__list',
   been: '.been__stats', pom: '.pom__img, #pom-h', bulten: '#bulten', loctoday: '.loctoday', live: '.bzlive', chips: '.chips',
-  fpg: '.fpg__nav', grid: 'main .grid',
+  fpg: '.fpg__nav', grid: 'main .grid', bvid: '.bvid',
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -198,7 +198,7 @@ async function record(sc) {
   }
 
   // 2) süre dolmadıysa bir plaja (ya da listedeki ilk bağlantıya) gir ve o sayfayı gez
-  const BEACH = [['Denizin bugünkü hâli', 'today'], ['Plajdakiler anlık bildiriyor', 'report'], ['Şu an plajda', 'now'],
+  const BEACH = [['Havadan görünüm', 'bvid'], ['Denizin bugünkü hâli', 'today'], ['Plajdakiler anlık bildiriyor', 'report'], ['Şu an plajda', 'now'],
     ['Fotoğraflar', 'gallery'], ['Gidenler ne diyor?', 'reviews'], ['Doluysa yakındakine geç', 'near'], ['Sık sorulanlar', 'faq']];
   for (let hop = 0; hop < 2 && left() > 14; hop++) {
     const link = await page.evaluate(() => {
