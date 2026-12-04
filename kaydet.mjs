@@ -144,9 +144,14 @@ async function record(sc) {
   const elapsed = () => Date.now() / 1000 - t0;
   const OUTRO = 3.4, TARGET = Math.max(20, Number(process.env.SURE || 48));
   const left = () => TARGET - OUTRO - elapsed();
+  // seslendirme için zaman çizelgesi: hangi saniyede ekranda ne var
+  const marks = [];
+  const mark = ekranda => marks.push({ t: elapsed(), ekranda: String(ekranda).replace(/\s+/g, ' ').trim().slice(0, 400) });
+  mark('Giriş kartı, büyük yazı: ' + hook);
 
   await sleep(2300);                                        // giriş kartı
   await page.evaluate(() => window.__hdx.fullOff());
+  mark('Sitenin sayfası açıldı: ' + await page.evaluate(() => (document.querySelector('h1') || {}).innerText || document.title));
   await sleep(1300);                                        // sayfanın üstü
 
   const visited = new Set();   // aynı bölüme iki kez gitme
@@ -165,10 +170,13 @@ async function record(sc) {
       document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl'));
       const r = el.getBoundingClientRect(), head = document.querySelector('.site-head');
       const hh = head ? head.getBoundingClientRect().height : 56;
-      return { y: r.top + scrollY - hh - 70, h: r.height, id: el.dataset.hdxId, text: (el.matches('h2,h3') ? el.textContent : '').trim().replace(/\s+/g, ' ').slice(0, 48) };
+      const box = el.matches('h2,h3') && el.parentElement ? el.parentElement : el;
+      return { y: r.top + scrollY - hh - 70, h: r.height, id: el.dataset.hdxId, text: (el.matches('h2,h3') ? el.textContent : '').trim().replace(/\s+/g, ' ').slice(0, 48),
+        snip: (box.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 260) };
     }, { sel, SEL, seen: [...visited] });
     if (!box) return false;
     visited.add(box.id);
+    mark(`Üstte yazı: "${cap || box.text}". Bölümde görünen: ${box.snip}`);
     await page.evaluate(t => window.__hdx.cap(t), cap || box.text);
     await page.evaluate(y => window.__hdx.scroll(y, 1500), box.y);
     await sleep(400);
@@ -202,6 +210,7 @@ async function record(sc) {
       return { href: a.href, name: a.textContent.trim().replace(/\s+/g, ' ').slice(0, 40), x: r.left + Math.min(r.width, 200) / 2, y: r.top + r.height / 2 };
     });
     if (!link) break;
+    mark(`Listeden "${link.name}" seçiliyor, sayfasına geçiliyor`);
     await page.evaluate(n => window.__hdx.cap(n ? n + ' →' : 'Dokun, ayrıntıya geç'), link.name);
     await sleep(900);
     await page.evaluate(({ x, y }) => window.__hdx.tap(x, y), link);
@@ -211,6 +220,7 @@ async function record(sc) {
     await startCast().catch(() => {});   // yeni sayfada akış sürsün
     visited.clear();
     await page.evaluate(n => window.__hdx.cap(n), link.name || '');
+    mark(`"${link.name}" sayfası açıldı: ` + await page.evaluate(() => ((document.querySelector('.bhero') || document.querySelector('main') || document.body).innerText || '').replace(/\s+/g, ' ').slice(0, 260)));
     await sleep(1800);
     const isBeach = await page.evaluate(() => !!document.querySelector('.bhero'));
     if (isBeach) { for (const [c, k] of BEACH) { if (left() < 4) break; await step(c, k); } }
@@ -221,6 +231,7 @@ async function record(sc) {
   if (left() > 0) { await page.evaluate(() => window.__hdx.scroll(0, 2200)); await sleep(Math.max(0, left()) * 1000); }
 
   await page.evaluate(() => { window.__hdx.cap(''); document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')); });
+  mark('Kapanış kartı: Kaydet, tatilde lazım olacak. hadidenize.com, link profilde');
   await page.evaluate(() => window.__hdx.full(`<div class="k">Kaydet</div><div class="h">Tatilde lazım olacak</div><div class="s">Her gün güncel deniz, dalga ve plaj bilgisi</div><div class="p">hadidenize.com · link profilde</div>`));
   await sleep(OUTRO * 1000);
   const t1 = Date.now() / 1000;
@@ -229,7 +240,10 @@ async function record(sc) {
   await browser.close();
   if (frames.length < 10) throw new Error('Yeterli kare alınamadı (' + frames.length + ')');
   log('Kare sayısı:', frames.length, 'süre:', (t1 - t0).toFixed(1), 'sn');
-  return { frames, end: frames[0].t + (t1 - t0) };
+  // çizelge saniyeleri video başına göre
+  const shift = t0 - frames[0].t;
+  marks.forEach(m => { m.t = Math.max(0, m.t + shift); });
+  return { frames, end: frames[0].t + (t1 - t0), marks, dur: t1 - t0 + shift };
 }
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -251,6 +265,69 @@ function encode({ frames, end }, name) {
   return out;
 }
 
+/** Seslendirme (paneldeki Gemini ses ayarlarıyla) ve varsa müzik: sessiz kaydı Reels'e çevirir */
+async function narrate(rec, silent, sc) {
+  if (!ADMIN || !TOKEN || process.env.SES === '0') { log('Seslendirme kapalı (HD_ADMIN/HD_TOKEN yok ya da SES=0)'); return silent; }
+  const api = async (islem, body) => {
+    const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=${islem}`, { method: 'POST', headers: { 'X-Token': TOKEN.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+    if (!j.ok) throw new Error(islem + ': ' + j.error);
+    return j;
+  };
+  // çok kısa bölümleri bir sonrakiyle birleştir (anlatıcı nefes alabilsin)
+  const segs = [];
+  rec.marks.forEach((m, i) => {
+    const next = i < rec.marks.length - 1 ? rec.marks[i + 1].t : rec.dur;
+    const cur = { t: m.t, ekranda: m.ekranda, sure: next - m.t };
+    const last = segs[segs.length - 1];
+    if (last && last.sure < 2.2) { last.ekranda += ' / ' + cur.ekranda; last.sure += cur.sure; } else segs.push(cur);
+  });
+  const M = await api('metin', { title: sc.title + ' — ' + (sc.hook || ''), segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) });
+  if (M.caption) sc.caption = M.caption;
+  fs.mkdirSync(path.join(OUT, 'ses'), { recursive: true });
+  const parts = [];
+  for (const l of M.lines) {
+    const seg = segs[l.i]; if (!seg) continue;
+    const T = await api('tts', { text: l.text });
+    const r = await fetch(`${ADMIN}/${T.url}`);
+    if (!r.ok) throw new Error('Ses indirilemedi: HTTP ' + r.status);
+    const f = path.join(OUT, 'ses', `s${l.i}.wav`);
+    fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+    parts.push({ file: f, t: seg.t + 0.15, dur: Number(T.dur) || 2, text: l.text });
+    log(`Ses ${l.i}: ${seg.t.toFixed(1)} sn · ${(Number(T.dur) || 0).toFixed(1)} sn · ${l.text}`);
+  }
+  if (!parts.length) return silent;
+  // sığmayan cümleyi biraz hızlandır (en fazla %35), yine de taşarsa bir sonrakini kaydır
+  parts.sort((a, b) => a.t - b.t);
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (i > 0) p.t = Math.max(p.t, parts[i - 1].t + parts[i - 1].dur / parts[i - 1].tempo + 0.12);
+    const slot = (i < parts.length - 1 ? parts[i + 1].t : rec.dur - 0.2) - p.t - 0.1;
+    p.tempo = slot > 0.5 && p.dur > slot ? Math.min(1.35, p.dur / slot) : 1;
+  }
+  const dur = rec.dur.toFixed(2);
+  const music = (() => { try { const d = new URL('./muzik/', import.meta.url); const l = fs.readdirSync(d).filter(f => /\.(mp3|m4a|wav|ogg)$/i.test(f)); return l.length ? path.join(d.pathname, l[Math.floor(Math.random() * l.length)]) : null; } catch { return null; } })();
+  const args = ['-y', '-v', 'error', '-i', silent];
+  parts.forEach(p => args.push('-i', p.file));
+  if (music && process.env.MUZIK !== '0') args.push('-stream_loop', '-1', '-i', music);
+  const fc = [];
+  parts.forEach((p, i) => fc.push(`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${p.tempo > 1.01 ? `,atempo=${p.tempo.toFixed(3)}` : ''},adelay=${Math.round(p.t * 1000)}:all=1[a${i}]`));
+  fc.push(`${parts.map((_, i) => `[a${i}]`).join('')}amix=inputs=${parts.length}:normalize=0:dropout_transition=0,apad,atrim=0:${dur}[vo]`);
+  if (music && process.env.MUZIK !== '0') {
+    const m = parts.length + 1;
+    fc.push(`[vo]asplit=2[v1][v2]`, `[${m}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${dur},volume=0.22[mu]`,
+      `[mu][v2]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=500[duck]`,
+      `[v1][duck]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:d=0.3,afade=t=out:st=${(rec.dur - 1.4).toFixed(2)}:d=1.4[aout]`);
+    log('Müzik:', path.basename(music));
+  } else {
+    fc.push(`[vo]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+  }
+  const out = silent.replace(/\.mp4$/, '-reels.mp4');
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', dur, '-movflags', '+faststart', out], { stdio: 'inherit' });
+  fs.writeFileSync(path.join(OUT, 'seslendirme.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + (sc.caption ? '\n\n--- Açıklama ---\n' + sc.caption : ''));
+  return out;
+}
+
 async function upload(file, sc) {
   if (!ADMIN || !TOKEN) { log('HD_ADMIN/HD_TOKEN yok: yalnızca kaydedildi →', file); return; }
   const fd = new FormData();
@@ -266,9 +343,12 @@ try {
   const sc = await scenario();
   log('Senaryo:', sc.title, '·', sc.path, '·', (sc.steps || []).length, 'adım');
   const rec = await record(sc);
-  const file = encode(rec, `${sc.date || GUN}-kayit.mp4`);
-  log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
+  const silent = encode(rec, `${sc.date || GUN}-kayit.mp4`);
   fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
+  let file = silent;
+  try { file = await narrate(rec, silent, sc); }
+  catch (e) { log('Seslendirme yapılamadı, sessiz video yükleniyor:', e.message); }
+  log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
   await upload(file, sc);
 } catch (e) {
   // panelde "hata" olarak görünsün
