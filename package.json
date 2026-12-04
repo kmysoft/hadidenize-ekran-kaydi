@@ -1,0 +1,8 @@
+{
+  "name": "hadidenize-ekran-kaydi",
+  "private": true,
+  "type": "module",
+  "description": "hadidenize.com sayfalarının telefon boyutunda gerçek ekran kaydı (Instagram Reels için)",
+  "scripts": { "kaydet": "node kaydet.mjs" },
+  "dependencies": { "playwright": "^1.50.0" }
+}

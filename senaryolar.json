@@ -1,0 +1,11 @@
+{
+  "_aciklama": "Takvime bağlanılamazsa ya da Run workflow'da senaryo adı yazılırsa bunlar kullanılır. sel: data-anahtarlar (kaydet.mjs içindeki SEL) ya da CSS seçicisi; boşsa sayfadaki sıradaki başlık.",
+  "ruzgar": { "title": "Rüzgâr almayan koylar", "hook": "Bugün rüzgâr nerede yok?", "path": "/ruzgar-almayan-koylar/tr",
+    "steps": [ { "cap": "Bölgeni seç", "sel": "shelter" }, { "cap": "Rüzgârı arkadan alan koylar", "sel": "grid" }, { "cap": "Yarını da gör", "sel": ".dtab, .tabs" } ] },
+  "yuzme": { "title": "Bugün yüzmeye uygun", "hook": "Bugün denize nereye girilir?", "path": "/bugun-yuzmeye-uygun-plajlar/tr",
+    "steps": [ { "cap": "Her plaja 10 üzerinden puan", "sel": "swim" }, { "cap": "İl il en iyiler", "sel": "grid" } ] },
+  "deniz": { "title": "Deniz suyu sıcaklığı", "hook": "Deniz bugün kaç derece?", "path": "/deniz-suyu-sicakligi/tr",
+    "steps": [ { "cap": "İl il deniz sıcaklığı", "sel": "" }, { "cap": "En sıcak plajlar", "sel": "" }, { "cap": "Yurt dışı", "sel": "" } ] },
+  "plaj": { "title": "Plaj sayfası", "hook": "Gitmeden önce plajı gör", "path": "/kas-antalya-kaputas-plaji/tr",
+    "steps": [ { "cap": "Denizin bugünkü hâli", "sel": "today" }, { "cap": "Plajdakiler anlık bildiriyor", "sel": "report" }, { "cap": "Doluysa yakındakine geç", "sel": "near" } ] }
+}
