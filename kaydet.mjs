@@ -6,7 +6,7 @@
 //   HD_ADMIN  yönetim paneli adresi (ör. https://www.hadidenize.com/admin)   — yoksa yalnızca out/ klasörüne kaydeder
 //   HD_TOKEN  paneldeki "Ekran kayıtları" sayfasındaki anahtar
 //   HD_SITE   site adresi (varsayılan https://www.hadidenize.com)
-//   GUN       takvim günü (YYYY-AA-GG), SENARYO  senaryolar.json içinden ad
+//   GUN       takvim günü (YYYY-AA-GG), SENARYO  senaryolar.json içinden ad, SURE  en az kaç saniye (varsayılan 48)
 //   CHROME    (yerel deneme) Chrome'un yolu
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,11 +15,14 @@ import { execFileSync } from 'node:child_process';
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = await import('playwright-core')); }
 
-const ADMIN = (process.env.HD_ADMIN || '').replace(/\/+$/, '');
+// gizli değer elle girilir: boşluk/tırnak temizlenir, https:// unutulduysa eklenir
+const cleanUrl = v => { v = String(v || '').trim().replace(/^["']|["']$/g, '').replace(/\/+$/, ''); return v && !/^https?:\/\//i.test(v) ? 'https://' + v : v; };
+const ADMIN = cleanUrl(process.env.HD_ADMIN);
 const TOKEN = process.env.HD_TOKEN || '';
 const SITE = (process.env.HD_SITE || 'https://www.hadidenize.com').replace(/\/+$/, '');
 const trDate = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);   // Türkiye günü
 const GUN = /^\d{4}-\d{2}-\d{2}$/.test(process.env.GUN || '') ? process.env.GUN : trDate();
+const ISTEK = /^[a-f0-9]{6,20}$/.test(process.env.ISTEK || '') ? process.env.ISTEK : '';   // panelden gelen kayıt isteği
 const OUT = path.resolve('out');
 const W = 390, H = 693, DSF = 1080 / 390;   // 9:16, kareler 1080x1920
 
@@ -44,10 +47,12 @@ async function scenario() {
     return Object.assign({ date: GUN, caption: s.hook + '\n\nhadidenize.com — link profilde.' }, s);
   }
   if (ADMIN && TOKEN) {
-    const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=senaryo&gun=${GUN}`, { headers: { 'X-Token': TOKEN } });
-    const j = await r.json().catch(() => ({}));
-    if (j.ok) return j.senaryo;
-    log('Takvimden senaryo alınamadı:', j.error || r.status, '— yedek senaryo kullanılıyor');
+    try {
+      const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=senaryo&gun=${GUN}` + (ISTEK ? `&istek=${ISTEK}` : ''), { headers: { 'X-Token': TOKEN.trim() } });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) return j.senaryo;
+      log('Takvimden senaryo alınamadı:', j.error || ('HTTP ' + r.status), '— yedek senaryo kullanılıyor');
+    } catch (e) { log('Panele bağlanılamadı (HD_ADMIN doğru mu?):', e.message, '— yedek senaryo kullanılıyor'); }
   }
   const keys = Object.keys(local).filter(k => !k.startsWith('_'));
   const k = keys[new Date(GUN).getDate() % keys.length];
@@ -105,17 +110,21 @@ async function record(sc) {
   await ctx.addInitScript(() => { try { localStorage.setItem('umami.disabled', '1'); localStorage.setItem('cookie_ok', '1'); } catch (e) {} });
   await ctx.route(/umami|googletagmanager|google-analytics|googlesyndication|doubleclick|clarity\.ms/, r => r.abort());
   const page = await ctx.newPage();
+
+  /** Sayfa açılınca: görselleri hemen yükle, çerez kutusunu gizle, yazı/dokunma katmanını ekle */
+  const prep = async () => {
+    await page.evaluate(async () => {
+      document.querySelectorAll('img[loading="lazy"]').forEach(i => { i.loading = 'eager'; });
+      document.querySelectorAll('.cookie, #cookie, [data-cookie], .skip').forEach(n => { n.style.display = 'none'; });
+      try { await document.fonts.ready; } catch (e) {}
+    });
+    await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+    if (!(await page.evaluate(() => !!window.__hdx))) await page.evaluate(overlayScript);
+  };
   const url = SITE + sc.path;
   log('Açılıyor:', url);
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
-  await page.evaluate(async () => {
-    document.querySelectorAll('img[loading="lazy"]').forEach(i => { i.loading = 'eager'; });
-    document.querySelectorAll('.cookie, #cookie, [data-cookie], .skip').forEach(n => { n.style.display = 'none'; });
-    try { await document.fonts.ready; } catch (e) {}
-  });
-  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-  await page.evaluate(overlayScript);
-  // giriş kartı kayıt başlamadan hazır olsun
+  await prep();
   const hook = sc.hook || sc.title;
   await page.evaluate(h => window.__hdx.full(`<div class="k">hadidenize.com</div><div class="h">${h}</div><div class="s">Sitenin gerçek ekranı</div>`), esc(hook));
   await sleep(500);
@@ -129,55 +138,91 @@ async function record(sc) {
     frames.push({ file, t: f.metadata.timestamp });
     cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
   });
-  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: 1080, maxHeight: 1920, everyNthFrame: 1 });
+  const startCast = () => cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: 1080, maxHeight: 1920, everyNthFrame: 1 });
+  await startCast();
   const t0 = Date.now() / 1000;
+  const elapsed = () => Date.now() / 1000 - t0;
+  const OUTRO = 3.4, TARGET = Math.max(20, Number(process.env.SURE || 48));
+  const left = () => TARGET - OUTRO - elapsed();
 
   await sleep(2300);                                        // giriş kartı
   await page.evaluate(() => window.__hdx.fullOff());
   await sleep(1300);                                        // sayfanın üstü
 
-  const headIdx = { n: 0 };
-  for (const [i, st] of (sc.steps || []).entries()) {
-    await page.evaluate(t => window.__hdx.cap(t), st.cap);
-    const box = await page.evaluate(({ sel, SEL, hi }) => {
-      const find = () => {
-        for (const k of String(sel || '').split('|').filter(Boolean)) {
-          const q = SEL[k] || k; let el = null; try { el = document.querySelector(q); } catch (e) {}
-          if (el && el.getBoundingClientRect().height > 4) return el;
-        }
-        const hs = [...document.querySelectorAll('main h2, main h3')].filter(h => h.getBoundingClientRect().top + scrollY > 300);
-        return hs[hi] || null;
-      };
-      const el = find(); if (!el) return null;
+  const visited = new Set();   // aynı bölüme iki kez gitme
+  /** Bir bölüme kayar, vurgular, "dokunur" ve bekler. sel boşsa sıradaki başlık. Bulursa true */
+  const step = async (cap, sel, hold = 3000) => {
+    const box = await page.evaluate(({ sel, SEL, seen }) => {
+      const ok = el => el && el.getBoundingClientRect().height > 4 && !seen.includes(el.dataset.hdxId || '');
+      let el = null;
+      for (const k of String(sel || '').split('|').filter(Boolean)) {
+        const q = SEL[k] || k; let c = null; try { c = document.querySelector(q); } catch (e) {}
+        if (ok(c)) { el = c; break; }
+      }
+      if (!el && !sel) el = [...document.querySelectorAll('main h2, main h3')].find(h => h.getBoundingClientRect().top + scrollY > scrollY + 60 && ok(h)) || null;
+      if (!el) return null;
+      el.dataset.hdxId = el.dataset.hdxId || String(Math.random()).slice(2);
       document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl'));
       const r = el.getBoundingClientRect(), head = document.querySelector('.site-head');
       const hh = head ? head.getBoundingClientRect().height : 56;
-      return { y: r.top + scrollY - hh - 70, h: r.height, idx: [...document.querySelectorAll('*')].indexOf(el) };
-    }, { sel: st.sel, SEL, hi: headIdx.n });
-    if (!st.sel || !box) headIdx.n++;
-    if (box) {
-      await page.evaluate(y => window.__hdx.scroll(y, 1200), box.y);
-      await sleep(350);
-      // bölümü vurgula ve içindeki ilk düğmeye/linke "dokun"
-      await page.evaluate(idx => {
-        const el = document.querySelectorAll('*')[idx]; if (!el) return;
-        el.classList.add('hdx-hl');
-        const t = el.querySelector('button, a, [role="tab"], label') || el, r = t.getBoundingClientRect();
-        const x = Math.min(innerWidth - 30, Math.max(30, r.left + Math.min(r.width, 300) / 2)), y = Math.min(innerHeight - 60, Math.max(140, r.top + Math.min(r.height, 80) / 2));
-        window.__hdx.tap(x, y);
-      }, box.idx);
-      await sleep(2300);
-      // uzun bölümde biraz daha aşağı kay (listeyi göster)
-      if (box.h > H * 0.9) { await page.evaluate(y => window.__hdx.scroll(y, 1400), box.y + Math.min(box.h - H * 0.6, H * 0.8)); await sleep(900); }
-    } else {
-      await page.evaluate(() => window.__hdx.scroll(scrollY + innerHeight * 0.7, 1200));
-      await sleep(2400);
-    }
-    if (i === sc.steps.length - 1) await page.evaluate(() => document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')));
+      return { y: r.top + scrollY - hh - 70, h: r.height, id: el.dataset.hdxId, text: (el.matches('h2,h3') ? el.textContent : '').trim().replace(/\s+/g, ' ').slice(0, 48) };
+    }, { sel, SEL, seen: [...visited] });
+    if (!box) return false;
+    visited.add(box.id);
+    await page.evaluate(t => window.__hdx.cap(t), cap || box.text);
+    await page.evaluate(y => window.__hdx.scroll(y, 1500), box.y);
+    await sleep(400);
+    await page.evaluate(id => {
+      const el = document.querySelector(`[data-hdx-id="${id}"]`); if (!el) return;
+      el.classList.add('hdx-hl');
+      const t = el.querySelector('button, a, [role="tab"], label') || el, r = t.getBoundingClientRect();
+      window.__hdx.tap(Math.min(innerWidth - 30, Math.max(30, r.left + Math.min(r.width, 300) / 2)), Math.min(innerHeight - 60, Math.max(140, r.top + Math.min(r.height, 80) / 2)));
+    }, box.id);
+    await sleep(hold);
+    // uzun bölümde (liste) yavaşça aşağı kay
+    if (box.h > H * 0.9) { await page.evaluate(y => window.__hdx.scroll(y, 2600), box.y + Math.min(box.h - H * 0.6, H * 1.4)); await sleep(1200); }
+    return true;
+  };
+
+  // 1) günün senaryosu
+  for (const st of sc.steps || []) {
+    if (!(await step(st.cap, st.sel))) await step(st.cap, '');
   }
-  await page.evaluate(() => window.__hdx.cap(''));
+
+  // 2) süre dolmadıysa bir plaja (ya da listedeki ilk bağlantıya) gir ve o sayfayı gez
+  const BEACH = [['Denizin bugünkü hâli', 'today'], ['Plajdakiler anlık bildiriyor', 'report'], ['Şu an plajda', 'now'],
+    ['Fotoğraflar', 'gallery'], ['Gidenler ne diyor?', 'reviews'], ['Doluysa yakındakine geç', 'near'], ['Sık sorulanlar', 'faq']];
+  for (let hop = 0; hop < 2 && left() > 14; hop++) {
+    const link = await page.evaluate(() => {
+      const a = document.querySelector('.card__title a') || [...document.querySelectorAll('main .grid a[href^="/"], main ol a[href^="/"], main ul a[href^="/"]')]
+        .find(x => x.getBoundingClientRect().height > 10 && !/\/(homepage|blog|faq)\//.test(x.getAttribute('href')));
+      if (!a) return null;
+      a.scrollIntoView({ block: 'center' });
+      const r = a.getBoundingClientRect();
+      return { href: a.href, name: a.textContent.trim().replace(/\s+/g, ' ').slice(0, 40), x: r.left + Math.min(r.width, 200) / 2, y: r.top + r.height / 2 };
+    });
+    if (!link) break;
+    await page.evaluate(n => window.__hdx.cap(n ? n + ' →' : 'Dokun, ayrıntıya geç'), link.name);
+    await sleep(900);
+    await page.evaluate(({ x, y }) => window.__hdx.tap(x, y), link);
+    await sleep(700);
+    await page.goto(link.href, { waitUntil: 'load', timeout: 60000 }).catch(() => {});
+    await prep();
+    await startCast().catch(() => {});   // yeni sayfada akış sürsün
+    visited.clear();
+    await page.evaluate(n => window.__hdx.cap(n), link.name || '');
+    await sleep(1800);
+    const isBeach = await page.evaluate(() => !!document.querySelector('.bhero'));
+    if (isBeach) { for (const [c, k] of BEACH) { if (left() < 4) break; await step(c, k); } }
+  }
+
+  // 3) hâlâ kısa ise sayfadaki başlıkları sırayla gez
+  for (let n = 0; n < 12 && left() > 4.5; n++) { if (!(await step('', ''))) break; }
+  if (left() > 0) { await page.evaluate(() => window.__hdx.scroll(0, 2200)); await sleep(Math.max(0, left()) * 1000); }
+
+  await page.evaluate(() => { window.__hdx.cap(''); document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')); });
   await page.evaluate(() => window.__hdx.full(`<div class="k">Kaydet</div><div class="h">Tatilde lazım olacak</div><div class="s">Her gün güncel deniz, dalga ve plaj bilgisi</div><div class="p">hadidenize.com · link profilde</div>`));
-  await sleep(3200);
+  await sleep(OUTRO * 1000);
   const t1 = Date.now() / 1000;
   await cdp.send('Page.stopScreencast').catch(() => {});
   await sleep(300);
@@ -210,17 +255,26 @@ async function upload(file, sc) {
   if (!ADMIN || !TOKEN) { log('HD_ADMIN/HD_TOKEN yok: yalnızca kaydedildi →', file); return; }
   const fd = new FormData();
   fd.append('video', new Blob([fs.readFileSync(file)], { type: 'video/mp4' }), path.basename(file));
-  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('sayfa', SITE + sc.path);
-  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN }, body: fd });
+  fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('sayfa', SITE + sc.path); if (ISTEK) fd.append('istek', ISTEK);
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) throw new Error('Yükleme başarısız: ' + j.error);
   log('Yüklendi:', j.file);
 }
 
-const sc = await scenario();
-log('Senaryo:', sc.title, '·', sc.path, '·', (sc.steps || []).length, 'adım');
-const rec = await record(sc);
-const file = encode(rec, `${sc.date || GUN}-kayit.mp4`);
-log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
-fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
-await upload(file, sc);
+try {
+  const sc = await scenario();
+  log('Senaryo:', sc.title, '·', sc.path, '·', (sc.steps || []).length, 'adım');
+  const rec = await record(sc);
+  const file = encode(rec, `${sc.date || GUN}-kayit.mp4`);
+  log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
+  fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
+  await upload(file, sc);
+} catch (e) {
+  // panelde "hata" olarak görünsün
+  if (ISTEK && ADMIN && TOKEN) {
+    const fd = new FormData(); fd.append('istek', ISTEK); fd.append('mesaj', String(e.message || e).slice(0, 280));
+    await fetch(`${ADMIN}/ig/kayit-api.php?islem=hata`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd }).catch(() => {});
+  }
+  throw e;
+}
