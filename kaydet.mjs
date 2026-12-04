@@ -58,15 +58,24 @@ async function scenario() {
     if (!s) throw new Error('senaryolar.json içinde yok: ' + process.env.SENARYO);
     return Object.assign({ date: GUN, caption: s.hook + '\n\nhadidenize.com — link profilde.' }, s);
   }
-  if (ADMIN && TOKEN) {
+  if (!ADMIN || !TOKEN) {
+    if (ISTEK || !/hadidenize/.test(SITE)) throw new Error('Panel adresi ya da anahtarı boş: GitHub → Settings → Secrets and variables → Actions\'ta '
+      + (/hadidenize/.test(SITE) ? 'HD_ADMIN ve HD_TOKEN' : 'OK_ADMIN ve OK_TOKEN') + ' gizli değerlerini kontrol edin (adları birebir aynı olmalı).');
+  } else {
+    let why = '';
     try {
       const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=senaryo&gun=${GUN}` + (ISTEK ? `&istek=${ISTEK}` : ''), { headers: { 'X-Token': TOKEN.trim() } });
-      const j = await r.json().catch(() => ({}));
+      const body = await r.text();
+      let j = {}; try { j = JSON.parse(body); } catch { /* JSON değil */ }
       if (j.ok) return j.senaryo;
-      log('Takvimden senaryo alınamadı:', j.error || ('HTTP ' + r.status), '— yedek senaryo kullanılıyor');
-    } catch (e) { log('Panele bağlanılamadı (HD_ADMIN doğru mu?):', e.message, '— yedek senaryo kullanılıyor'); }
+      why = j.error ? `${j.error} (HTTP ${r.status})`
+        : `HTTP ${r.status}, panel JSON yerine başka bir şey döndürdü (${r.url}): ` + body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (r.status === 403 && j.error === 'Yetkisiz') why += ' — gizli anahtar (TOKEN) paneldekiyle aynı değil.';
+    } catch (e) { why = `panele bağlanılamadı (${ADMIN}): ${e.message}${e.cause ? ' / ' + e.cause.message : ''}`; }
+    // panelden istenen kayıtta yedek senaryoya geçme: hatayı açıkça göster
+    if (ISTEK || !/hadidenize/.test(SITE)) throw new Error('Senaryo alınamadı: ' + why);
+    log('Takvimden senaryo alınamadı:', why, '— yedek senaryo kullanılıyor');
   }
-  if (!/hadidenize/.test(SITE)) throw new Error('Bu site için yedek senaryo yok: kaydı panelden başlatın.');
   const keys = Object.keys(local).filter(k => !k.startsWith('_'));
   const k = keys[new Date(GUN).getDate() % keys.length];
   return Object.assign({ date: GUN, caption: local[k].hook + '\n\nhadidenize.com — link profilde.' }, local[k]);
