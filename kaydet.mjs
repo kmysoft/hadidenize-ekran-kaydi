@@ -514,6 +514,32 @@ async function uret(sc) {
   const page = await (await browser.newContext({ viewport: { width: 420, height: 760 } })).newPage();
   page.on('console', m => { const t = m.text(); if (t.startsWith('[uretim]')) log(t); });
   page.on('pageerror', e => log('Sayfa hatası:', e.message));
+  // Chromium'un MediaRecorder'ı sesi Opus olarak kaydediyor; Instagram Reels yalnızca AAC sesi kabul ediyor (Opus'u atıyor,
+  // video sessiz yayınlanıyor). Sayfanın yüklemesini araya girip ffmpeg ile AAC'ye çeviriyoruz.
+  await page.route(/uretim-api\.php\?.*islem=yukle/, async route => {
+    const req = route.request();
+    try {
+      fs.mkdirSync(OUT, { recursive: true });
+      const fd = await new Response(req.postDataBuffer(), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
+      const v = fd.get('video'); if (!v) throw new Error('video yok');
+      const ext = String(fd.get('ext') || 'mp4'), inF = path.join(OUT, 'ham.' + ext), outF = path.join(OUT, 'reels-aac.mp4');
+      fs.writeFileSync(inF, Buffer.from(await v.arrayBuffer()));
+      const probe = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'csv=p=0', inF]).toString();
+      const h264 = /h264/.test(probe), audio = /audio/.test(probe);
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', inF,
+        ...(h264 ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20']),
+        ...(audio ? ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'] : ['-an']),
+        '-movflags', '+faststart', outF], { stdio: 'inherit' });
+      log('Instagram için dönüştürüldü:', probe.trim().replace(/\n/g, ' '), '→', h264 ? 'h264' : 'libx264', audio ? '+ AAC' : '(sessiz)');
+      fd.set('video', new Blob([fs.readFileSync(outF)], { type: 'video/mp4' }), 'reels.mp4');
+      fd.set('ext', 'mp4');
+      const r = await fetch(req.url(), { method: 'POST', body: fd });
+      await route.fulfill({ status: r.status, headers: { 'content-type': r.headers.get('content-type') || 'application/json' }, body: Buffer.from(await r.arrayBuffer()) });
+    } catch (e) {
+      log('AAC dönüşümü yapılamadı, video olduğu gibi yükleniyor:', e.message);
+      await route.continue();
+    }
+  });
   await page.goto(`${ADMIN}/ig/uretim.php?id=${sc.id}&t=${sc.t}`, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => window.__uretim, null, { timeout: Math.max(5, Math.min(55, Number(sc.bekle) || 15)) * 60000, polling: 1000 });
   const res = await page.evaluate(() => window.__uretim);
