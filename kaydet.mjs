@@ -161,6 +161,8 @@ async function record(sc) {
   const hook = sc.hook || sc.title;
   await page.evaluate(([h, b, s]) => window.__hdx.full(`<div class="k">${b}</div><div class="h">${h}</div><div class="s">${s}</div>`), [esc(hook), esc(P.brand), esc(P.sub)]);
   await sleep(500);
+  // kapak: giriş kartı (Instagram Reels kapağı ve YouTube küçük resmi olarak panele gider)
+  await page.screenshot({ path: path.join(OUT, 'kapak.jpg'), type: 'jpeg', quality: 88 }).catch(e => log('Kapak alınamadı:', e.message));
 
   // --- Chrome ekran akışı: her değişen kare zaman damgasıyla ---
   const cdp = await ctx.newCDPSession(page);
@@ -478,6 +480,8 @@ async function upload(file, sc, silent) {
   const fd = new FormData();
   fd.append('video', new Blob([fs.readFileSync(file)], { type: 'video/mp4' }), path.basename(file));
   fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', BASE_URL + (sc.path || '')); if (ISTEK) fd.append('istek', ISTEK);
+  const kapak = path.join(OUT, 'kapak.jpg');
+  if (fs.existsSync(kapak)) fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
   // sesi sonradan yeniden üretebilmek için: sessiz video + ses planı
   if (silent && silent !== file && sc.plan) {
     fd.append('sessiz', new Blob([fs.readFileSync(silent)], { type: 'video/mp4' }), 'sessiz.mp4');
