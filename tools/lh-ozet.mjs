@@ -11,7 +11,7 @@ for (const f of process.argv.slice(2)) {
   for (const [id, x] of Object.entries(a)) {
     if (x.score === null || x.score >= 0.9 || x.scoreDisplayMode === 'informative' || x.scoreDisplayMode === 'notApplicable' || x.scoreDisplayMode === 'manual') continue;
     console.log(`- [${id}] ${x.title} ${x.displayValue || ''}`);
-    for (const it of (x.details?.items || []).slice(0, 4)) {
+    for (const it of (Array.isArray(x.details?.items) ? x.details.items : []).slice(0, 4)) {
       const u = it.url || it.source?.url || it.node?.snippet || it.label || '';
       console.log('    ·', String(u).slice(0, 110), it.wastedBytes ? Math.round(it.wastedBytes / 1024) + 'KB' : '', it.wastedMs ? Math.round(it.wastedMs) + 'ms' : '', it.totalBytes ? Math.round(it.totalBytes / 1024) + 'KB top' : '');
     }
