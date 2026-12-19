@@ -17,8 +17,13 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
-      - run: sudo apt-get install -y ffmpeg fonts-noto-color-emoji
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      # GitHub makinesindeki hazır Chrome kullanılır (her seferinde indirmek ~1-2 dk Actions süresi harcıyordu); yoksa Playwright'ınki kurulur
+      - name: Chrome
+        run: |
+          if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; google-chrome --version; else npx playwright install --with-deps chromium; fi
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
       - name: Kaydet ve yükle
         run: node kaydet.mjs
         env:
