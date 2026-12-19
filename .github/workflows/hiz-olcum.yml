@@ -7,6 +7,10 @@ on:
         description: 'Ölçülecek adresler (boşlukla)'
         required: true
         default: 'https://otokiyas.tr/'
+      sadece_baslik:
+        description: 'Yalnızca HTTP başlıklarını göster (Lighthouse çalışmaz)'
+        required: false
+        default: 'hayir'
 jobs:
   olc:
     runs-on: ubuntu-latest
@@ -16,7 +20,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - name: HTTP başlıkları
+        run: |
+          for u in ${{ inputs.adresler }}; do echo "== $u"; curl -sSI -H 'Accept-Encoding: gzip, br' "$u" | grep -iE '^(HTTP|cache-control|expires|content-encoding|content-type|server|x-litespeed|vary|age)' ; done
       - name: Lighthouse
+        if: inputs.sadece_baslik != 'evet'
         run: |
           i=0
           for u in ${{ inputs.adresler }}; do i=$((i+1))
