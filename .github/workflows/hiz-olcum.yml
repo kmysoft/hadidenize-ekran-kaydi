@@ -31,4 +31,4 @@ jobs:
             npx -y lighthouse@12 "$u" --quiet --chrome-path=/usr/bin/google-chrome --chrome-flags="--headless=new --no-sandbox" \
               --only-categories=performance,seo,accessibility,best-practices --output=json --output-path=lh$i.json || true
           done
-          node tools/lh-ozet.mjs lh*.json
+          N=12 node tools/lh-ozet.mjs lh*.json
