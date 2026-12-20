@@ -22,7 +22,7 @@ jobs:
           node-version: 22
       - name: HTTP başlıkları
         run: |
-          for u in ${{ inputs.adresler }}; do echo "== $u"; curl -sSI -H 'Accept-Encoding: gzip, br' "$u" | grep -iE '^(HTTP|cache-control|expires|content-encoding|content-type|server|x-litespeed|vary|age)' ; done
+          for u in ${{ inputs.adresler }}; do echo "== $u"; curl -sSI -H 'Accept-Encoding: gzip, br' "$u" | grep -iE '^(HTTP|cache-control|expires|content-encoding|content-type|server|x-litespeed|vary|age)' ; echo "-- şema türleri:"; curl -sL "$u" | grep -o '"@type":"[A-Za-z]*"' | sort | uniq -c ; done
       - name: Lighthouse
         if: inputs.sadece_baslik != 'evet'
         run: |
