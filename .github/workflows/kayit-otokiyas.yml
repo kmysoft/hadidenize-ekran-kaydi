@@ -37,4 +37,4 @@ jobs:
         with:
           name: ekran-kaydi
           path: out/*.mp4
-          retention-days: 7
+          retention-days: 1
