@@ -49,6 +49,17 @@ const PROFIL = {
 let P = PROFIL;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Sunucunun bot koruması, Node'un varsayılan kimliğini ("undici") görünce "One moment, please..." sayfası
+// döndürüp ardından makinenin IP'sini bir süre engelliyor. Panel istekleri gerçek tarayıcı kimliğiyle gider.
+const TARAYICI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const _fetch = globalThis.fetch;
+globalThis.fetch = (u, o = {}) => _fetch(u, { ...o, headers: { 'User-Agent': TARAYICI_UA, 'Accept-Language': 'tr-TR,tr;q=0.9', ...(o.headers || {}) } });
+
+// sunucuya ulaşılamadı mı? (zaman aşımı, bağlantı kesildi, bot koruması, sertifika zinciri) — kod hatası değil
+const AG_HATASI = /timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|certificate|One moment, please|bot koruması/i;
+const agHatasi = e => AG_HATASI.test(String(e && (e.message || e)) + ' ' + String(e && e.cause && e.cause.message || ''));
+class Erisilemedi extends Error {}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 async function scenario() {
@@ -64,7 +75,8 @@ async function scenario() {
   } else {
     let why = '';
     // sunucu sabah aynı anda gelen kayıtlarda geç yanıt verebiliyor: bağlantı/zaman aşımı hatasında 3 kez dene (20 sn, 60 sn arayla)
-    for (let deneme = 1; deneme <= 3; deneme++) {
+    const BEKLE = [30000, 120000, 240000];
+    for (let deneme = 1; deneme <= 4; deneme++) {
       let ag = false;
       try {
         const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=senaryo&gun=${GUN}` + (ISTEK ? `&istek=${ISTEK}` : ''), { headers: { 'X-Token': TOKEN.trim() }, signal: AbortSignal.timeout(90000) });
@@ -74,12 +86,15 @@ async function scenario() {
         why = j.error ? `${j.error} (HTTP ${r.status})`
           : `HTTP ${r.status}, panel JSON yerine başka bir şey döndürdü (${r.url}): ` + body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
         if (r.status === 403 && j.error === 'Yetkisiz') why += ' — gizli anahtar (TOKEN) paneldekiyle aynı değil.';
-        ag = r.status >= 500;
+        ag = r.status >= 500 || r.status === 429 || /One moment, please/i.test(body);
+        if (/One moment, please/i.test(body)) why = 'sunucunun bot koruması isteği durdurdu (One moment, please…)';
       } catch (e) { why = `panele bağlanılamadı (${ADMIN}): ${e.message}${e.cause ? ' / ' + e.cause.message : ''}`; ag = true; }
-      if (!ag || deneme === 3) break;
-      log(`Panel yanıt vermedi (${deneme}. deneme), tekrar denenecek:`, why);
-      await new Promise(res => setTimeout(res, deneme === 1 ? 20000 : 60000));
+      if (!ag || deneme === 4) break;
+      log(`Panel yanıt vermedi (${deneme}. deneme), ${BEKLE[deneme - 1] / 1000} sn sonra tekrar denenecek:`, why);
+      await sleep(BEKLE[deneme - 1]);
     }
+    // sunucuya hiç ulaşılamadıysa site de açılmaz: kaydı ertele (aşağıda hata maili üretmeden biter)
+    if (AG_HATASI.test(why)) throw new Erisilemedi('Sunucuya ulaşılamadı: ' + why);
     // panelden istenen kayıtta yedek senaryoya geçme: hatayı açıkça göster
     if (ISTEK || !/hadidenize/.test(SITE)) throw new Error('Senaryo alınamadı: ' + why);
     log('Takvimden senaryo alınamadı:', why, '— yedek senaryo kullanılıyor');
@@ -164,7 +179,15 @@ async function record(sc) {
   };
   const url = BASE_URL + sc.path;
   log('Açılıyor:', url);
-  await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+  for (let deneme = 1; ; deneme++) {
+    try { await page.goto(url, { waitUntil: 'load', timeout: 60000 }); break; }
+    catch (e) {
+      if (!agHatasi(e)) throw e;
+      if (deneme === 3) { await browser.close().catch(() => {}); throw new Erisilemedi('Site açılamadı: ' + e.message.split('\n')[0]); }
+      log(`Site açılamadı (${deneme}. deneme), tekrar denenecek:`, e.message.split('\n')[0]);
+      await sleep(deneme === 1 ? 60000 : 180000);
+    }
+  }
   await prep();
   const hook = sc.hook || sc.title;
   await page.evaluate(([h, b, s]) => window.__hdx.full(`<div class="k">${b}</div><div class="h">${h}</div><div class="s">${s}</div>`), [esc(hook), esc(P.brand), esc(P.sub)]);
@@ -580,6 +603,15 @@ try {
   log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
   await upload(file, sc, silent);
 } catch (e) {
+  if (e instanceof Erisilemedi || agHatasi(e)) {
+    // kod hatası değil, sunucu GitHub'ın makinesine o an kapalı: kayıt sonraki çalışmaya kalır
+    console.log(`::warning title=Kayıt ertelendi::${String(e.message || e).slice(0, 300)} — sunucu bu GitHub makinesini engelliyor; panel bir sonraki çalışmada tekrar dener.`);
+    if (ISTEK && ADMIN && TOKEN) {
+      const fd = new FormData(); fd.append('istek', ISTEK); fd.append('mesaj', ('Ertelendi: ' + String(e.message || e)).slice(0, 280));
+      await fetch(`${ADMIN}/ig/kayit-api.php?islem=hata`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd, signal: AbortSignal.timeout(20000) }).catch(() => {});
+    }
+    process.exit(0);
+  }
   // panelde "hata" olarak görünsün
   if (ISTEK && ADMIN && TOKEN) {
     const fd = new FormData(); fd.append('istek', ISTEK); fd.append('mesaj', String(e.message || e).slice(0, 280));
