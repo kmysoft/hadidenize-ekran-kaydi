@@ -15,12 +15,17 @@ on:
       istek:
         description: 'Panelden gelen kayıt isteği (elle doldurmayın)'
         required: false
+      sadece_ev:
+        description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
+        type: boolean
+        default: false
 jobs:
   kayit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # GitHub makinesi siteye ulaşamazsa iş burada bitmez: aşağıdaki "ev" işi evdeki bilgisayarda tekrar dener
     continue-on-error: true
+    if: ${{ !inputs.sadece_ev }}
     outputs:
       tamam: ${{ steps.son.outputs.tamam }}
     steps:
@@ -74,7 +79,7 @@ jobs:
   # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
   ev:
     needs: kayit
-    if: needs.kayit.outputs.tamam != '1'
+    if: ${{ always() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
     timeout-minutes: 30
     steps:
