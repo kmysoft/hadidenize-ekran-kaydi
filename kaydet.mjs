@@ -56,8 +56,8 @@ const TARAYICI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 const _fetch = globalThis.fetch;
 globalThis.fetch = (u, o = {}) => _fetch(u, { ...o, headers: { 'User-Agent': TARAYICI_UA, 'Accept-Language': 'tr-TR,tr;q=0.9', ...(o.headers || {}) } });
 
-// sunucuya ulaşılamadı mı? (zaman aşımı, bağlantı kesildi, bot koruması, sertifika zinciri) — kod hatası değil
-const AG_HATASI = /timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|certificate|One moment, please|bot koruması/i;
+// sunucuya ulaşılamadı mı? (zaman aşımı, bağlantı kesildi, bot koruması) — kod hatası değil. Sertifika hatası kalıcı bir ayar sorunudur: mail gelsin.
+const AG_HATASI = /timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|One moment, please|bot koruması/i;
 const agHatasi = e => AG_HATASI.test(String(e && (e.message || e)) + ' ' + String(e && e.cause && e.cause.message || ''));
 class Erisilemedi extends Error {}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);

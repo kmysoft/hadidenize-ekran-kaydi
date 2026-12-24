@@ -32,6 +32,22 @@ jobs:
         run: |
           if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; google-chrome --version; else npx playwright install --with-deps chromium; fi
       - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
+      # Sunucudaki SSL kurulumunda ara sertifika eksikse Node bağlanamıyor ("unable to verify the first certificate").
+      # Chrome'un yaptığı gibi eksik ara sertifikayı sertifikadaki adresten indirip Node'a tanıtır.
+      - name: SSL ara sertifikası
+        env:
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+        run: |
+          host=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#^https?://##; s#/.*##'); [ -n "$host" ] || host=www.hadidenize.com
+          for i in 1 2 3; do
+            leaf=$(timeout 25 openssl s_client -connect "$host:443" -servername "$host" </dev/null 2>/dev/null | openssl x509 2>/dev/null) && [ -n "$leaf" ] && break
+            sleep 20
+          done
+          aia=$(printf '%s\n' "$leaf" | openssl x509 -noout -ext authorityInfoAccess 2>/dev/null | grep -o 'CA Issuers - URI:[^ ]*' | head -1 | sed 's/.*URI://')
+          if [ -n "$aia" ] && curl -fsS --max-time 20 "$aia" -o /tmp/ara.crt; then
+            openssl x509 -inform DER -in /tmp/ara.crt -out /tmp/ara.pem 2>/dev/null || cp /tmp/ara.crt /tmp/ara.pem
+            echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"; echo "Ara sertifika eklendi: $aia"
+          else echo "Ara sertifika alınamadı (sunucuya ulaşılamadı ya da gerek yok)"; fi
       - name: Kaydet ve yükle
         run: node kaydet.mjs
         env:
