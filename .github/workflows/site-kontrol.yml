@@ -11,6 +11,17 @@ jobs:
     runs-on: [self-hosted, ev]
     timeout-minutes: 15
     steps:
+      - name: DNS ve bağlantı ölçümü
+        run: |
+          echo "--- /etc/resolv.conf"; grep -v '^#' /etc/resolv.conf
+          for ns in $(awk '/^nameserver/{print $2}' /etc/resolv.conf); do
+            t0=$(date +%s%N); getent ahosts example.com >/dev/null 2>&1; :
+            r=$( { time -p dig +time=2 +tries=1 @"$ns" hadidenize.com A >/dev/null 2>&1; } 2>&1 | awk '/real/{print $2}' ) || true
+            echo "DNS $ns: ${r:-dig yok}s"
+          done
+          for u in https://www.hadidenize.com/ https://tatlitelaseler.com/; do
+            curl -sS -o /dev/null --max-time 40 -w "$u  dns=%{time_namelookup}s baglanti=%{time_connect}s tls=%{time_appconnect}s ilk_bayt=%{time_starttransfer}s toplam=%{time_total}s\n" "$u" || true
+          done
       - name: Siteleri aç
         env:
           ADRESLER: ${{ inputs.adresler }}
