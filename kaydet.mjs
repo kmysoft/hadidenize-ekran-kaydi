@@ -518,10 +518,26 @@ async function upload(file, sc, silent) {
     fd.append('sessiz', new Blob([fs.readFileSync(silent)], { type: 'video/mp4' }), 'sessiz.mp4');
     fd.append('plan', JSON.stringify(sc.plan));
   }
-  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd });
-  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-  if (!j.ok) throw new Error('Yükleme başarısız: ' + j.error);
-  log('Yüklendi:', j.file);
+  const mb = n => (n / 1048576).toFixed(1) + ' MB';
+  let toplam = 0; for (const [, v] of fd) if (v && v.size) toplam += v.size;
+  // ev bağlantısında yükleme yavaş olabilir; bağlantı koparsa önce aynen, sonra sessiz video olmadan (daha küçük) dene
+  for (let deneme = 1; deneme <= 3; deneme++) {
+    try {
+      log(`Yükleniyor (${deneme}. deneme): ${mb(toplam)}`);
+      const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yukle`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd, signal: AbortSignal.timeout(600000) });
+      const txt = await r.text();
+      let j; try { j = JSON.parse(txt); } catch { j = { ok: false, error: `HTTP ${r.status}: ${txt.replace(/\s+/g, ' ').slice(0, 160)}` }; }
+      if (!j.ok) throw new Error('Yükleme başarısız: ' + j.error);
+      log('Yüklendi:', j.file);
+      return;
+    } catch (e) {
+      const neden = (e.cause && (e.cause.code || e.cause.message)) || '';
+      log(`Yükleme hatası (${deneme}. deneme): ${e.message}${neden ? ' / ' + neden : ''}`);
+      if (deneme === 3) throw new Error(`Yükleme başarısız: ${e.message}${neden ? ' / ' + neden : ''}`);
+      if (deneme === 2 && fd.has('sessiz')) { fd.delete('sessiz'); fd.delete('plan'); toplam = 0; for (const [, v] of fd) if (v && v.size) toplam += v.size; log('Sessiz video çıkarıldı, daha küçük dosyayla denenecek'); }
+      await sleep(30000);
+    }
+  }
 }
 
 /** Yalnızca sesi yeniden üret: panelde düzeltilen metinlerle, sayfa yeniden kaydedilmeden */
