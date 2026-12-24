@@ -19,6 +19,10 @@ jobs:
   kayit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # GitHub makinesi siteye ulaşamazsa iş burada bitmez: aşağıdaki "ev" işi evdeki bilgisayarda tekrar dener
+    continue-on-error: true
+    outputs:
+      tamam: ${{ steps.son.outputs.tamam }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -57,9 +61,40 @@ jobs:
           SENARYO: ${{ inputs.senaryo }}
           ISTEK: ${{ inputs.istek }}
           SURE: 48
+      - id: son
+        run: echo "tamam=1" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ekran-kaydi
           path: out/*.mp4
           retention-days: 1
+
+  # Yedek yol: evdeki bilgisayar (self-hosted runner, etiket "ev"). Türkiye IP'siyle bağlandığı için
+  # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
+  ev:
+    needs: kayit
+    if: needs.kayit.outputs.tamam != '1'
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - name: Chrome ve ffmpeg
+        run: |
+          command -v ffmpeg >/dev/null || { echo "::error::Ev bilgisayarında ffmpeg yok: sudo apt install -y ffmpeg fonts-noto-color-emoji"; exit 1; }
+          if command -v google-chrome >/dev/null; then echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"; else npx playwright install chromium; fi
+      - name: Kaydet ve yükle (evden)
+        run: node kaydet.mjs
+        env:
+          HD_TOKEN: ${{ secrets.HD_TOKEN }}
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+          GUN: ${{ inputs.gun }}
+          SENARYO: ${{ inputs.senaryo }}
+          ISTEK: ${{ inputs.istek }}
+          SURE: 48
