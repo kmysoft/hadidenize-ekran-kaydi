@@ -14,13 +14,14 @@ jobs:
       - name: Siteleri aç
         env:
           ADRESLER: ${{ inputs.adresler }}
+          INSECURE: ${{ inputs.adresler != '' && '1' || '' }}
         run: |
           L="${ADRESLER:-https://mobilfabrikam.com/ https://tatlitelaseler.com/ https://tatlitelaseler.com/saglik https://otokiyas.tr/ https://admin.otokiyas.tr/ https://galeriasistani.com/ https://galeriasistani.com/asistan/ https://www.hadidenize.com/ https://www.hadidenize.com/yakinimdaki-plajlar/tr https://admin.hadidenize.com/}"
           sorun=0
           printf '%-55s %-5s %-7s %-12s %s\n' ADRES KOD SÜRE PHP HATA
           for u in $L; do
             h=$(mktemp); b=$(mktemp)
-            r=$(curl -sS -L --max-time 40 -A 'Mozilla/5.0 (KMY site kontrol)' -D "$h" -o "$b" -w '%{http_code} %{time_total}' "$u" 2>&1) || r="000 0"
+            r=$(curl -sS -L ${INSECURE:+-k} --max-time 40 -A 'Mozilla/5.0 (KMY site kontrol)' -D "$h" -o "$b" -w '%{http_code} %{time_total}' "$u" 2>&1) || r="000 0"
             kod=${r%% *}; sure=${r##* }
             php=$(grep -i '^x-powered-by:' "$h" | tail -1 | tr -d '\r' | sed 's/.*PHP\///I')
             hata=$(grep -oE '(Fatal error|Parse error|Warning|Deprecated|Notice|Uncaught [A-Za-z]+)(</b>)?:[^<]{0,90}' "$b" | head -1)
