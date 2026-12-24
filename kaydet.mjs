@@ -605,12 +605,12 @@ try {
 } catch (e) {
   if (e instanceof Erisilemedi || agHatasi(e)) {
     // kod hatası değil, sunucu GitHub'ın makinesine o an kapalı: kayıt sonraki çalışmaya kalır
-    console.log(`::warning title=Kayıt ertelendi::${String(e.message || e).slice(0, 300)} — sunucu bu GitHub makinesini engelliyor; panel bir sonraki çalışmada tekrar dener.`);
+    console.log(`::error title=Sunucu GitHub'a kapalı, video çekilemedi::${String(e.message || e).slice(0, 300)} — kod hatası değil; hadidenize.com bu makineden açılmıyor (Natro güvenlik duvarı/bot koruması ya da site kapalı).`);
     if (ISTEK && ADMIN && TOKEN) {
       const fd = new FormData(); fd.append('istek', ISTEK); fd.append('mesaj', ('Ertelendi: ' + String(e.message || e)).slice(0, 280));
       await fetch(`${ADMIN}/ig/kayit-api.php?islem=hata`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd, signal: AbortSignal.timeout(20000) }).catch(() => {});
     }
-    process.exit(0);
+    process.exit(1);   // sessiz kalmasın: o günün videosu çekilmedi, mail gelsin
   }
   // panelde "hata" olarak görünsün
   if (ISTEK && ADMIN && TOKEN) {
