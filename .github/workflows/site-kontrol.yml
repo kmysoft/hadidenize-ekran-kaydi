@@ -39,8 +39,8 @@ jobs:
             kod=${r%% *}; sure=${r##* }
             php=$(grep -i '^x-powered-by:' "$h" | tail -1 | tr -d '\r' | sed 's/.*PHP\///I')
             hata=$(grep -oE '(Fatal error|Parse error|Warning|Deprecated|Notice|Uncaught [A-Za-z]+)(</b>)?:[^<]{0,90}' "$b" | head -1)
-            if [ -z "$hata" ] && grep -qiE 'One moment, please|being verified|Access denied|captcha|imunify|Bot kalkan' "$b"; then hata="ENGEL/BOT SAYFASI (ev IP'si engellenmiş olabilir)"; fi
-            case "$kod" in 403|429) hata="${hata:-ENGEL: HTTP $kod (ev IP'si engellenmiş olabilir)}";; esac
+            if [ -z "$hata" ] && grep -qiE 'One moment, please|being verified|Access denied|captcha|imunify|Bot kalkan' "$b"; then hata="ENGEL/BOT SAYFASI (ev IP adresi engellenmiş olabilir)"; fi
+            case "$kod" in 403|429) hata="${hata:-ENGEL: HTTP $kod (ev IP adresi engellenmiş olabilir)}";; esac
             printf '%-55s %-5s %-7s %-12s %s\n' "$u" "$kod" "${sure:0:5}s" "${php:--}" "${hata:-yok}"
             case "$kod" in 2*|3*) ;; *) sorun=1;; esac
             [ -n "$hata" ] && sorun=1
