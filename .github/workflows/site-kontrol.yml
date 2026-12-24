@@ -1,0 +1,32 @@
+# Siteleri evdeki bilgisayardan (Türkiye IP'si) açıp kontrol eder: HTTP kodu, PHP sürümü, sayfada PHP hatası var mı.
+name: Site kontrolü (evden)
+on:
+  workflow_dispatch:
+    inputs:
+      adresler:
+        description: 'Kontrol edilecek adresler (boşlukla). Boş = varsayılan liste'
+        required: false
+jobs:
+  kontrol:
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 15
+    steps:
+      - name: Siteleri aç
+        env:
+          ADRESLER: ${{ inputs.adresler }}
+        run: |
+          L="${ADRESLER:-https://mobilfabrikam.com/ https://tatlitelaseler.com/ https://tatlitelaseler.com/saglik https://otokiyas.tr/ https://admin.otokiyas.tr/ https://galeriasistani.com/ https://galeriasistani.com/asistan/ https://www.hadidenize.com/ https://www.hadidenize.com/yakinimdaki-plajlar/tr https://admin.hadidenize.com/}"
+          sorun=0
+          printf '%-55s %-5s %-7s %-12s %s\n' ADRES KOD SÜRE PHP HATA
+          for u in $L; do
+            h=$(mktemp); b=$(mktemp)
+            r=$(curl -sS -L --max-time 40 -A 'Mozilla/5.0 (KMY site kontrol)' -D "$h" -o "$b" -w '%{http_code} %{time_total}' "$u" 2>&1) || r="000 0"
+            kod=${r%% *}; sure=${r##* }
+            php=$(grep -i '^x-powered-by:' "$h" | tail -1 | tr -d '\r' | sed 's/.*PHP\///I')
+            hata=$(grep -oE '(Fatal error|Parse error|Warning|Deprecated|Notice|Uncaught [A-Za-z]+)(</b>)?:[^<]{0,90}' "$b" | head -1)
+            printf '%-55s %-5s %-7s %-12s %s\n' "$u" "$kod" "${sure:0:5}s" "${php:--}" "${hata:-yok}"
+            case "$kod" in 2*|3*) ;; *) sorun=1;; esac
+            [ -n "$hata" ] && sorun=1
+            rm -f "$h" "$b"
+          done
+          [ $sorun = 0 ] && echo "Hepsi sorunsuz." || { echo "::warning::En az bir adreste sorun var (yukarıdaki tablo)"; }
