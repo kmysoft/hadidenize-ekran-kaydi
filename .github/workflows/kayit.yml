@@ -79,7 +79,7 @@ jobs:
   # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
   ev:
     needs: kayit
-    if: ${{ always() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
+    if: ${{ !cancelled() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
     timeout-minutes: 30
     steps:
