@@ -1,5 +1,6 @@
 # otokiyas.tr — panelden (admin.otokiyas.tr) başlatılan ekran kayıtları ve arka planda Reels üretimi.
 # Zamanlanmış çalışma yok: sabah hazırlığını panelin cron'u başlatır. Elle: Actions → "Ekran kaydı (otokiyas)" → Run workflow.
+# GitHub makinesi siteye ulaşamazsa kayıt evdeki bilgisayarda (self-hosted runner, etiket: ev) tekrar denenir.
 name: Ekran kaydı (otokiyas)
 on:
   workflow_dispatch:
@@ -7,10 +8,19 @@ on:
       istek:
         description: 'Panelden gelen kayıt isteği (elle doldurmayın)'
         required: false
+      sadece_ev:
+        description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
+        type: boolean
+        default: false
 jobs:
   kayit:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # GitHub makinesi siteye ulaşamazsa iş burada bitmez: aşağıdaki "ev" işi evdeki bilgisayarda tekrar dener
+    continue-on-error: true
+    if: ${{ !inputs.sadece_ev }}
+    outputs:
+      tamam: ${{ steps.son.outputs.tamam }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -24,6 +34,22 @@ jobs:
         run: |
           if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; google-chrome --version; else npx playwright install --with-deps chromium; fi
       - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
+      # Sunucudaki SSL kurulumunda ara sertifika eksikse Node bağlanamıyor ("unable to verify the first certificate").
+      # Chrome'un yaptığı gibi eksik ara sertifikayı sertifikadaki adresten indirip Node'a tanıtır.
+      - name: SSL ara sertifikası
+        env:
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+        run: |
+          host=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#^https?://##; s#/.*##'); [ -n "$host" ] || host=otokiyas.tr
+          for i in 1 2 3; do
+            leaf=$(timeout 25 openssl s_client -connect "$host:443" -servername "$host" </dev/null 2>/dev/null | openssl x509 2>/dev/null) && [ -n "$leaf" ] && break
+            sleep 20
+          done
+          aia=$(printf '%s\n' "$leaf" | openssl x509 -noout -ext authorityInfoAccess 2>/dev/null | grep -o 'CA Issuers - URI:[^ ]*' | head -1 | sed 's/.*URI://')
+          if [ -n "$aia" ] && curl -fsS --max-time 20 "$aia" -o /tmp/ara.crt; then
+            openssl x509 -inform DER -in /tmp/ara.crt -out /tmp/ara.pem 2>/dev/null || cp /tmp/ara.crt /tmp/ara.pem
+            echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"; echo "Ara sertifika eklendi: $aia"
+          else echo "Ara sertifika alınamadı (sunucuya ulaşılamadı ya da gerek yok)"; fi
       - name: Kaydet ve yükle
         run: node kaydet.mjs
         env:
@@ -32,9 +58,39 @@ jobs:
           HD_SITE: https://otokiyas.tr
           ISTEK: ${{ inputs.istek }}
           SURE: 48
+      - id: son
+        run: echo "tamam=1" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ekran-kaydi
           path: out/*.mp4
           retention-days: 1
+
+  # Yedek yol: evdeki bilgisayar (self-hosted runner, etiket "ev"). Türkiye IP'siyle bağlandığı için
+  # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
+  ev:
+    needs: kayit
+    if: ${{ always() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - name: Chrome ve ffmpeg
+        run: |
+          command -v ffmpeg >/dev/null || { echo "::error::Ev bilgisayarında ffmpeg yok: sudo apt install -y ffmpeg fonts-noto-color-emoji"; exit 1; }
+          if command -v google-chrome >/dev/null; then echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"; else npx playwright install chromium; fi
+      - name: Kaydet ve yükle (evden)
+        run: node kaydet.mjs
+        env:
+          HD_TOKEN: ${{ secrets.OK_TOKEN }}
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+          HD_SITE: https://otokiyas.tr
+          ISTEK: ${{ inputs.istek }}
+          SURE: 48
