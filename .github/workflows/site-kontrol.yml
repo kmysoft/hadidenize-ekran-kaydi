@@ -1,6 +1,9 @@
-# Siteleri evdeki bilgisayardan (Türkiye IP'si) açıp kontrol eder: HTTP kodu, PHP sürümü, sayfada PHP hatası var mı.
+# Siteleri evdeki bilgisayardan (Türkiye IP'si) açıp kontrol eder: HTTP kodu, PHP sürümü, sayfada PHP hatası,
+# bot koruması/engel sayfası ve SSL sertifikasının kalan süresi. Sorun varsa iş hata verir → GitHub mail atar.
 name: Site kontrolü (evden)
 on:
+  schedule:
+    - cron: '41 3 * * *'   # her gün 06:41 (TR)
   workflow_dispatch:
     inputs:
       adresler:
@@ -36,9 +39,23 @@ jobs:
             kod=${r%% *}; sure=${r##* }
             php=$(grep -i '^x-powered-by:' "$h" | tail -1 | tr -d '\r' | sed 's/.*PHP\///I')
             hata=$(grep -oE '(Fatal error|Parse error|Warning|Deprecated|Notice|Uncaught [A-Za-z]+)(</b>)?:[^<]{0,90}' "$b" | head -1)
+            if [ -z "$hata" ] && grep -qiE 'One moment, please|being verified|Access denied|captcha|imunify|Bot kalkan' "$b"; then hata="ENGEL/BOT SAYFASI (ev IP'si engellenmiş olabilir)"; fi
+            case "$kod" in 403|429) hata="${hata:-ENGEL: HTTP $kod (ev IP'si engellenmiş olabilir)}";; esac
             printf '%-55s %-5s %-7s %-12s %s\n' "$u" "$kod" "${sure:0:5}s" "${php:--}" "${hata:-yok}"
             case "$kod" in 2*|3*) ;; *) sorun=1;; esac
             [ -n "$hata" ] && sorun=1
             rm -f "$h" "$b"
           done
-          [ $sorun = 0 ] && echo "Hepsi sorunsuz." || { echo "::warning::En az bir adreste sorun var (yukarıdaki tablo)"; }
+          echo
+          echo "--- SSL sertifikaları (kalan gün)"
+          for d in mobilfabrikam.com tatlitelaseler.com otokiyas.tr galeriasistani.com www.hadidenize.com; do
+            son=$(echo | timeout 20 openssl s_client -connect "$d:443" -servername "$d" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+            if [ -z "$son" ]; then echo "$d: okunamadı"; sorun=1; continue; fi
+            gun=$(( ( $(date -d "$son" +%s) - $(date +%s) ) / 86400 ))
+            zincir=$(echo | timeout 20 openssl s_client -connect "$d:443" -servername "$d" -verify_return_error 2>&1 | grep -q 'Verify return code: 0' && echo tam || echo EKSİK)
+            echo "$d: $gun gün kaldı ($son), zincir: $zincir"
+            [ "$gun" -lt 21 ] && { echo "::error::$d sertifikasının bitmesine $gun gün kaldı"; sorun=1; }
+            [ "$zincir" = EKSİK ] && { echo "::error::$d SSL zinciri eksik (ara sertifika)"; sorun=1; }
+          done
+          echo
+          if [ $sorun = 0 ]; then echo "Hepsi sorunsuz."; else echo "::error::En az bir sitede sorun var (yukarıdaki tablo)"; exit 1; fi
