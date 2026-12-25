@@ -84,7 +84,8 @@ jobs:
     needs: kayit
     if: ${{ !cancelled() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
-    timeout-minutes: 60
+    # ücretsiz Deniz videosu (SadTalker, yalnızca işlemci) uzun sürebilir; ilk seferde kurulum da yapılır
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

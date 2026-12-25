@@ -11,7 +11,8 @@
 //   CHROME    (yerel deneme) Chrome'un yolu
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import os from 'node:os';
 
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = await import('playwright-core')); }
@@ -60,6 +61,7 @@ globalThis.fetch = (u, o = {}) => _fetch(u, { ...o, headers: { 'User-Agent': TAR
 const AG_HATASI = /timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|One moment, please|bot koruması/i;
 const agHatasi = e => AG_HATASI.test(String(e && (e.message || e)) + ' ' + String(e && e.cause && e.cause.message || ''));
 class Erisilemedi extends Error {}
+class EveBirak extends Error {}   // bu iş GitHub makinesinde yapılmaz: hata yazmadan çık, "ev" işi devralır
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 async function scenario() {
@@ -702,6 +704,37 @@ async function falAvatar(imgFile, voWav, parts, dur) {
   return out;
 }
 
+/** Ücretsiz yol (FAL_KEY yoksa): SadTalker evdeki bilgisayarda, yalnızca işlemciyle. İlk seferde kendini kurar (deniz/sadtalker-kur.sh). */
+async function yerelAvatar(imgFile, voWav) {
+  const kur = new URL('./deniz/sadtalker-kur.sh', import.meta.url).pathname;
+  log('Ücretsiz dudak senkronu (SadTalker) hazırlanıyor…');
+  const kok = String(execFileSync('bash', [kur], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 60 * 60000 })).trim().split('\n').pop();
+  const st = path.join(kok, 'SadTalker');
+  // büyük fotoğraf her karede yapıştırmayı yavaşlatır: 720 px genişliğe indir
+  const img = path.join(OUT, 'deniz-yerel.png');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', imgFile, '-vf', 'scale=720:-2', img]);
+  const wav = path.join(OUT, 'ses-yerel.wav');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', voWav, '-ac', '1', '-ar', '16000', wav]);
+  const sonDir = path.join(OUT, 'sadtalker'); fs.rmSync(sonDir, { recursive: true, force: true }); fs.mkdirSync(sonDir, { recursive: true });
+  const cek = String(Math.max(1, os.cpus().length));
+  const t0 = Date.now();
+  await new Promise((ok, no) => {
+    const c = spawn(path.join(kok, 'venv/bin/python'), ['inference.py', '--driven_audio', wav, '--source_image', img, '--result_dir', sonDir, '--result_name', 'yuz.mp4',
+      '--still', '--preprocess', 'full', '--size', '256', '--cpu', '--profile'], { cwd: st, env: { ...process.env, OMP_NUM_THREADS: cek, MKL_NUM_THREADS: cek } });
+    let son = '', yuzde = -1;
+    const oku = d => { son = (son + d).slice(-4000);
+      const m = String(d).match(/(\d+)%\|/g); if (m) { const y = Number(m[m.length - 1].replace(/\D/g, '')); if (y >= yuzde + 10 || y < yuzde) { yuzde = y; log('SadTalker', y + '%'); } }
+      String(d).split(/\r|\n/).filter(l => /stage|elapsed|Error|error|named/i.test(l)).forEach(l => log('SadTalker:', l.trim().slice(0, 200))); };
+    c.stdout.on('data', oku); c.stderr.on('data', oku);
+    c.on('error', no);
+    c.on('close', k => k === 0 ? ok() : no(new Error('SadTalker başarısız (çıkış ' + k + '): ' + son.replace(/\s+/g, ' ').slice(-400))));
+  });
+  const out = path.join(sonDir, 'yuz.mp4');
+  if (!fs.existsSync(out)) throw new Error('SadTalker videosu oluşmadı');
+  log('Deniz videosu hazır (ücretsiz yol):', ((Date.now() - t0) / 60000).toFixed(1), 'dk,', cek, 'çekirdek');
+  return out;
+}
+
 /** Elde tutulan telefon görselinde (yeşil ekran) ekranın yeri: {x,y,w,h} ya da null */
 function ekranYeri(png, w, h) {
   try {
@@ -754,7 +787,7 @@ function denizBirlestir(ekran, yuz, ses, dur, out, el) {
 async function denizUret(sc) {
   try { await denizUret1(sc); }
   catch (e) {
-    if (ADMIN && !TEST) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    if (ADMIN && !TEST && !(e instanceof EveBirak)) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
     throw e;
   }
 }
@@ -762,7 +795,9 @@ async function denizUret(sc) {
 const TEST = process.env.DENIZ_TEST === '1';
 async function denizUret1(sc) {
   if (!TEST && (!ADMIN || !TOKEN)) throw new Error('HD_ADMIN/HD_TOKEN yok');
-  if (!TEST && !(process.env.FAL_KEY || '').trim()) throw new Error('FAL_KEY yok: GitHub → hadidenize-ekran-kaydi → Settings → Secrets and variables → Actions → FAL_KEY');
+  // FAL_KEY yoksa (ya da DENIZ_MODEL=yerel) ücretsiz SadTalker yolu: yavaş olduğu için yalnızca evdeki bilgisayarda çalışır
+  const yerel = !TEST && (process.env.DENIZ_MODEL === 'yerel' || !(process.env.FAL_KEY || '').trim());
+  if (yerel && process.env.RUNNER_ENVIRONMENT === 'github-hosted') throw new EveBirak('Ücretsiz Deniz videosu evdeki bilgisayarda üretilecek');
   const api = (islem, init) => fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
   log('Deniz anlatıyor:', sc.title, '·', sc.path);
@@ -800,7 +835,7 @@ async function denizUret1(sc) {
     } catch (e) { log('El görseli kullanılamadı:', e.message); }
   }
   const yuz = TEST ? (execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', ref, '-t', rec.dur.toFixed(2), '-vf', 'scale=720:-2,fps=30,format=yuv420p', path.join(OUT, 'yuz.mp4')]), path.join(OUT, 'yuz.mp4'))
-    : await falAvatar(ref, ses, parts, rec.dur);
+    : yerel ? await yerelAvatar(ref, ses) : await falAvatar(ref, ses, parts, rec.dur);
   const out = denizBirlestir(ekran, yuz, ses, rec.dur, path.join(OUT, 'deniz.mp4'), el);
   const kapak = path.join(OUT, 'kapak.jpg');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
@@ -845,6 +880,7 @@ try {
   log('Video:', file, (fs.statSync(file).size / 1048576).toFixed(1), 'MB');
   await upload(file, sc, silent);
 } catch (e) {
+  if (e instanceof EveBirak) { console.log(`::notice title=Evdeki bilgisayara bırakıldı::${e.message}`); process.exit(1); }
   if (e instanceof Erisilemedi || agHatasi(e)) {
     // kod hatası değil, sunucu GitHub'ın makinesine o an kapalı: kayıt sonraki çalışmaya kalır
     console.log(`::error title=Sunucu GitHub'a kapalı, video çekilemedi::${String(e.message || e).slice(0, 300)} — kod hatası değil; hadidenize.com bu makineden açılmıyor (Natro güvenlik duvarı/bot koruması ya da site kapalı).`);
