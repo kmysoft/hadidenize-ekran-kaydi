@@ -35,7 +35,8 @@ jobs:
           printf '%-55s %-5s %-7s %-12s %s\n' ADRES KOD SÜRE PHP HATA
           for u in $L; do
             h=$(mktemp); b=$(mktemp)
-            r=$(curl -sS -L ${INSECURE:+-k} --max-time 40 -A 'Mozilla/5.0 (KMY site kontrol)' -D "$h" -o "$b" -w '%{http_code} %{time_total}' "$u" 2>&1) || r="000 0"
+            k=${INSECURE}; case "$u" in https://admin.*) k=1;; esac  # admin alt alan adlarında SSL paketi kapsamıyor (bilinen durum)
+            r=$(curl -sS -L ${k:+-k} --max-time 40 -A 'Mozilla/5.0 (KMY site kontrol)' -D "$h" -o "$b" -w '%{http_code} %{time_total}' "$u" 2>&1) || r="000 0"
             kod=${r%% *}; sure=${r##* }
             php=$(grep -i '^x-powered-by:' "$h" | tail -1 | tr -d '\r' | sed 's/.*PHP\///I')
             hata=$(grep -oE '(Fatal error|Parse error|Warning|Deprecated|Notice|Uncaught [A-Za-z]+)(</b>)?:[^<]{0,90}' "$b" | head -1)
