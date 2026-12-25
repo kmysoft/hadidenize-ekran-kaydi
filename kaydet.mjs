@@ -63,6 +63,7 @@ class Erisilemedi extends Error {}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 async function scenario() {
+  if (process.env.DENIZ_SC) return JSON.parse(fs.readFileSync(process.env.DENIZ_SC, 'utf8'));   // yerel deneme
   const local = JSON.parse(fs.readFileSync(new URL('./senaryolar.json', import.meta.url), 'utf8'));
   if (process.env.SENARYO) {
     const s = local[process.env.SENARYO];
@@ -158,8 +159,10 @@ async function record(sc) {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(path.join(OUT, 'kare'), { recursive: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--hide-scrollbars'] });
+  const kartsiz = sc.tur === 'deniz';   // "Deniz anlatıyor": telefon ekranında giriş/kapanış kartı olmaz, Deniz anlatır
   const ctx = await browser.newContext({
     viewport: { width: W, height: H }, deviceScaleFactor: DSF, isMobile: true, hasTouch: true, locale: 'tr-TR', timezoneId: 'Europe/Istanbul',
+    ...(sc.konum ? { geolocation: { latitude: Number(sc.konum.lat), longitude: Number(sc.konum.lng) }, permissions: ['geolocation'] } : {}),
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 ' + P.ua,
   });
   // kayıt ziyaret sayılmasın; reklam ve istatistik betikleri yüklenmesin
@@ -190,7 +193,7 @@ async function record(sc) {
   }
   await prep();
   const hook = sc.hook || sc.title;
-  await page.evaluate(([h, b, s]) => window.__hdx.full(`<div class="k">${b}</div><div class="h">${h}</div><div class="s">${s}</div>`), [esc(hook), esc(P.brand), esc(P.sub)]);
+  if (!kartsiz) await page.evaluate(([h, b, s]) => window.__hdx.full(`<div class="k">${b}</div><div class="h">${h}</div><div class="s">${s}</div>`), [esc(hook), esc(P.brand), esc(P.sub)]);
   await sleep(500);
   // kapak: giriş kartı (Instagram Reels kapağı ve YouTube küçük resmi olarak panele gider)
   await page.screenshot({ path: path.join(OUT, 'kapak.jpg'), type: 'jpeg', quality: 88 }).catch(e => log('Kapak alınamadı:', e.message));
@@ -208,15 +211,16 @@ async function record(sc) {
   await startCast();
   const t0 = Date.now() / 1000;
   const elapsed = () => Date.now() / 1000 - t0;
-  const OUTRO = 3.4, TARGET = Math.max(15, Number(sc.sure || process.env.SURE || 48));
+  const OUTRO = kartsiz ? 0 : 3.4, TARGET = Math.max(15, Number(sc.sure || process.env.SURE || 48));
   const left = () => TARGET - OUTRO - elapsed();
   // seslendirme için zaman çizelgesi: hangi saniyede ekranda ne var
   const marks = [];
   const mark = ekranda => marks.push({ t: elapsed(), ekranda: String(ekranda).replace(/\s+/g, ' ').trim().slice(0, 400) });
-  mark('Giriş kartı, büyük yazı: ' + hook);
-
-  await sleep(2300);                                        // giriş kartı
-  await page.evaluate(() => window.__hdx.fullOff());
+  if (!kartsiz) {
+    mark('Giriş kartı, büyük yazı: ' + hook);
+    await sleep(2300);                                        // giriş kartı
+    await page.evaluate(() => window.__hdx.fullOff());
+  }
   mark('Sitenin sayfası açıldı: ' + await page.evaluate(() => (document.querySelector('h1') || {}).innerText || document.title));
   await sleep(1300);                                        // sayfanın üstü
 
@@ -377,10 +381,13 @@ async function record(sc) {
 
   await page.evaluate(() => { window.__hdx.cap(''); document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')); });
   const O = P.outro;
-  mark(`Kapanış kartı: ${O.k}, ${O.h}. ${O.p}`);
-  await page.evaluate(o => window.__hdx.full(`<div class="k">${o.k}</div><div class="h">${o.h}</div><div class="s">${o.s}</div><div class="p">${o.p}</div>`),
-    { k: esc(O.k), h: esc(O.h), s: esc(O.s), p: esc(O.p) });
-  await sleep(OUTRO * 1000);
+  if (kartsiz) { mark('Kapanış: sayfa ekranda, Deniz profildeki linke çağırıyor'); await sleep(2600); }
+  else {
+    mark(`Kapanış kartı: ${O.k}, ${O.h}. ${O.p}`);
+    await page.evaluate(o => window.__hdx.full(`<div class="k">${o.k}</div><div class="h">${o.h}</div><div class="s">${o.s}</div><div class="p">${o.p}</div>`),
+      { k: esc(O.k), h: esc(O.h), s: esc(O.s), p: esc(O.p) });
+    await sleep(OUTRO * 1000);
+  }
   const t1 = Date.now() / 1000;
   await cdp.send('Page.stopScreencast').catch(() => {});
   await sleep(300);
@@ -600,10 +607,229 @@ async function uret(sc) {
   log('Üretim tamam: içerik #' + sc.id);
 }
 
+/* ------------------------------------------------------------------ "Deniz anlatıyor" ------------------------------------------------------------------
+ * Üst yarı: Deniz (hadidenize'nin yapay zekâ asistanı) — sabit referans fotoğraf + bizim seslendirmemiz → fal.ai Kling Avatar (dudak senkronu).
+ * Alt yarı: telefon çerçevesinde sitenin gerçek ekran kaydı. Deniz'in her cümlesi, o anda telefonda görünen bölüme göre yazılır (panel: deniz_metin).
+ * Gizli değer: FAL_KEY (GitHub → Settings → Secrets and variables → Actions). */
+const DZ = { W: 1080, H: 1920, YUZ_H: 880, SX: 280, SY: 956, SW: 520, SH: 924, ETIKET_X: 30, ETIKET_Y: 796 };
+const dzAsset = f => new URL('./deniz/' + f, import.meta.url).pathname;
+
+/** Seslerden tek ses izi (video zaman çizelgesine yerleşik; sığmayan cümle en çok %35 hızlanır) */
+function voTrack(parts, dur, out) {
+  parts.sort((a, b) => a.t - b.t);
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (i > 0) p.t = Math.max(p.t, parts[i - 1].t + parts[i - 1].dur / parts[i - 1].tempo + 0.12);
+    const slot = (i < parts.length - 1 ? parts[i + 1].t : dur - 0.2) - p.t - 0.1;
+    p.tempo = slot > 0.5 && p.dur > slot ? Math.min(1.35, p.dur / slot) : 1;
+  }
+  const D = dur.toFixed(2), args = ['-y', '-v', 'error'], fc = [];
+  parts.forEach(p => args.push('-i', p.file));
+  parts.forEach((p, i) => fc.push(`[${i}:a]aresample=48000,aformat=channel_layouts=mono${p.tempo > 1.01 ? `,atempo=${p.tempo.toFixed(3)}` : ''},adelay=${Math.round(p.t * 1000)}:all=1[a${i}]`));
+  fc.push(`${parts.map((_, i) => `[a${i}]`).join('')}amix=inputs=${parts.length}:normalize=0:dropout_transition=0,apad,atrim=0:${D},loudnorm=I=-14:TP=-1.5:LRA=11[o]`);
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '[o]', '-ar', '48000', '-ac', '1', out], { stdio: 'inherit' });
+  return out;
+}
+
+async function falJson(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { Authorization: 'Key ' + process.env.FAL_KEY.trim(), 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+  const txt = await r.text(); let j; try { j = JSON.parse(txt); } catch { j = { raw: txt.slice(0, 300) }; }
+  if (!r.ok) { const e = new Error(`fal ${r.status}: ${JSON.stringify(j.detail || j.error || j).slice(0, 400)}`); e.status = r.status; throw e; }
+  return j;
+}
+
+/** Dosyayı fal'ın erişebileceği adrese çevirir: önce fal depolama, olmazsa data URI */
+async function falDosya(file, mime) {
+  const buf = fs.readFileSync(file);
+  try {
+    const ini = await falJson('https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3', { method: 'POST', body: JSON.stringify({ content_type: mime, file_name: path.basename(file) }) });
+    const put = await fetch(ini.upload_url, { method: 'PUT', headers: { 'Content-Type': mime }, body: buf });
+    if (!put.ok) throw new Error('PUT ' + put.status);
+    return ini.file_url;
+  } catch (e) {
+    log('fal depolamaya yüklenemedi, data URI ile gönderiliyor:', e.message);
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  }
+}
+
+/** Kling Avatar: fotoğraf + ses → konuşan video (MP4). Uzun ses reddedilirse cümle aralarından parçalara bölünür. */
+async function falAvatar(imgFile, voWav, parts, dur) {
+  const MODEL = process.env.DENIZ_MODEL || 'fal-ai/kling-video/ai-avatar/v2/standard';
+  const img = await falDosya(imgFile, imgFile.endsWith('.png') ? 'image/png' : 'image/jpeg');
+  const tek = async (wav, ad) => {
+    const mp3 = path.join(OUT, ad + '.mp3');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', wav, '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
+    const aud = await falDosya(mp3, 'audio/mpeg');
+    const q = await falJson(`https://queue.fal.run/${MODEL}`, { method: 'POST', body: JSON.stringify({ image_url: img, audio_url: aud,
+      prompt: 'A friendly young woman wearing a headset talks naturally to her phone camera in a selfie video, relaxed, subtle natural head movement and blinking, warm natural daylight, handheld phone footage.' }) });
+    log('Deniz videosu sırada:', q.request_id);
+    const t0 = Date.now();
+    for (;;) {
+      await sleep(10000);
+      const st = await falJson(q.status_url || `https://queue.fal.run/${MODEL}/requests/${q.request_id}/status`);
+      if (st.status === 'COMPLETED') break;
+      if (st.status && !['IN_QUEUE', 'IN_PROGRESS'].includes(st.status)) throw new Error('fal: ' + JSON.stringify(st).slice(0, 300));
+      if (Date.now() - t0 > 30 * 60000) throw new Error('Deniz videosu 30 dakikada hazırlanmadı');
+    }
+    const res = await falJson(q.response_url || `https://queue.fal.run/${MODEL}/requests/${q.request_id}`);
+    const u = res.video && res.video.url; if (!u) throw new Error('fal sonucu video içermiyor: ' + JSON.stringify(res).slice(0, 300));
+    const out = path.join(OUT, ad + '.mp4');
+    const r = await fetch(u); if (!r.ok) throw new Error('Deniz videosu indirilemedi: HTTP ' + r.status);
+    fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+    log('Deniz videosu hazır:', ad, ((Date.now() - t0) / 1000).toFixed(0), 'sn');
+    return out;
+  };
+  try { return await tek(voWav, 'yuz'); }
+  catch (e) {
+    if (!(e.status === 422 || /duration|length|long|seconds|süre/i.test(e.message))) throw e;
+    log('Ses tek parça kabul edilmedi, parçalara bölünüyor:', e.message);
+  }
+  // cümle başlarından ≤ 24 sn'lik parçalar
+  const cuts = [0];
+  for (const p of parts) if (p.t - cuts[cuts.length - 1] > 24 && p.t > 0.5) cuts.push(Math.max(cuts[cuts.length - 1] + 1, p.t - 0.1));
+  cuts.push(dur);
+  const vids = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const w = path.join(OUT, `ses-p${i}.wav`);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', voWav, '-ss', cuts[i].toFixed(2), '-to', cuts[i + 1].toFixed(2), w]);
+    vids.push(await tek(w, `yuz-p${i}`));
+  }
+  const list = path.join(OUT, 'yuz-liste.txt'), out = path.join(OUT, 'yuz.mp4');
+  // parçaları aynı biçime getirip birleştir
+  const norm = vids.map((v, i) => { const n = path.join(OUT, `yuz-n${i}.mp4`); execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', v, '-vf', 'fps=30,format=yuv420p', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', n]); return n; });
+  fs.writeFileSync(list, norm.map(n => `file '${n}'`).join('\n'));
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', out]);
+  return out;
+}
+
+/** Elde tutulan telefon görselinde (yeşil ekran) ekranın yeri: {x,y,w,h} ya da null */
+function ekranYeri(png, w, h) {
+  try {
+    // yeşil pikseller beyaz, kalanı siyah maske → en büyük yeşil alanın sınırları
+    const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', png, '-vf', 'format=yuva444p,chromakey=0x00FF00:0.25:0.0,alphaextract,negate', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 64 << 20 });
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    const rowN = new Array(h).fill(0), colN = new Array(w).fill(0);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (raw[y * w + x] > 128) { rowN[y]++; colN[x]++; }
+    // kenardaki tek tük yeşil gürültüyü at: satır/sütunda en az %25 yeşil
+    for (let y = 0; y < h; y++) if (rowN[y] > w * 0.12) { y0 = Math.min(y0, y); y1 = y; }
+    for (let x = 0; x < w; x++) if (colN[x] > h * 0.12) { x0 = Math.min(x0, x); x1 = x; }
+    if (x1 < 0 || y1 < 0) return null;
+    const r = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    return r.w > 80 && r.h > 140 && r.h / r.w > 1.4 && r.h / r.w < 2.6 ? r : null;
+  } catch { return null; }
+}
+
+/** Son video: üstte Deniz, altta telefonda ekran kaydı, Deniz'in yapay zekâ etiketi, bizim ses izimiz */
+function denizBirlestir(ekran, yuz, ses, dur, out, el) {
+  const D = dur.toFixed(2);
+  const args = ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x06344D:s=${DZ.W}x${DZ.H}:r=30:d=${D}`, '-i', yuz, '-i', ekran, '-i', ses, '-i', dzAsset('etiket.png')];
+  const fc = [
+    // Deniz: üst alanı doldur (portre görselde yüz üst-ortada)
+    `[1:v]fps=30,scale=${DZ.W}:${DZ.YUZ_H}:force_original_aspect_ratio=increase,crop=${DZ.W}:${DZ.YUZ_H}:(iw-${DZ.W})/2:(ih-${DZ.YUZ_H})*0.22,tpad=stop_mode=clone:stop_duration=60[yz]`,
+    `[0:v][yz]overlay=0:0:shortest=0[v1]`,
+  ];
+  let last = 'v1';
+  if (el && el.yer) {
+    // gerçek el fotoğrafı: telefonu alt alana sığdır, ekran kaydını yeşil ekranın yerine koy, eli üste bindir
+    const k = Math.min(DZ.W / el.w, (DZ.H - DZ.YUZ_H - 10) / el.h), ew = Math.round(el.w * k / 2) * 2, eh = Math.round(el.h * k / 2) * 2;
+    const ex = Math.round((DZ.W - ew) / 2), ey = DZ.H - eh;
+    const s = el.yer, sx = ex + Math.round(s.x * k), sy = ey + Math.round(s.y * k), sw = Math.round(s.w * k / 2) * 2, sh = Math.round(s.h * k / 2) * 2;
+    args.push('-i', el.file);
+    fc.push(`[2:v]fps=30,scale=${sw}:${sh}:force_original_aspect_ratio=increase,crop=${sw}:${sh}[scr]`, `[${last}][scr]overlay=${sx}:${sy}[v2]`,
+      `[5:v]scale=${ew}:${eh},format=yuva444p,chromakey=0x00FF00:0.22:0.06,despill=green,format=yuva420p[el]`, `[v2][el]overlay=${ex}:${ey}[v3]`);
+    last = 'v3';
+  } else {
+    // çizilmiş telefon çerçevesi
+    args.push('-i', dzAsset('golge.png'), '-i', dzAsset('ekran-maske.png'), '-i', dzAsset('telefon.png'));
+    fc.push(`[${last}][5:v]overlay=0:0[v2]`, `[2:v]fps=30,scale=${DZ.SW}:${DZ.SH},format=rgba[s0]`, `[6:v]format=gray,scale=${DZ.SW}:${DZ.SH}[m]`,
+      `[s0][m]alphamerge[scr]`, `[v2][scr]overlay=${DZ.SX}:${DZ.SY}[v3]`, `[v3][7:v]overlay=0:0[v4]`);
+    last = 'v4';
+  }
+  fc.push(`[${last}][4:v]overlay=${DZ.ETIKET_X}:${DZ.ETIKET_Y},format=yuv420p[vo]`);
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '[vo]', '-map', '3:a', '-t', D,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { stdio: 'inherit' });
+  return out;
+}
+
+async function denizUret(sc) {
+  try { await denizUret1(sc); }
+  catch (e) {
+    if (ADMIN && !TEST) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    throw e;
+  }
+}
+// yerel deneme: DENIZ_TEST=1 → panel, seslendirme ve fal yerine sahte veriler (yalnızca kayıt ve birleştirme denenir)
+const TEST = process.env.DENIZ_TEST === '1';
+async function denizUret1(sc) {
+  if (!TEST && (!ADMIN || !TOKEN)) throw new Error('HD_ADMIN/HD_TOKEN yok');
+  if (!TEST && !(process.env.FAL_KEY || '').trim()) throw new Error('FAL_KEY yok: GitHub → hadidenize-ekran-kaydi → Settings → Secrets and variables → Actions → FAL_KEY');
+  const api = (islem, init) => fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
+  log('Deniz anlatıyor:', sc.title, '·', sc.path);
+  const rec = await record(sc);
+  const ekran = encode(rec, 'ekran.mp4');
+  fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
+  // bölümler (çok kısa olanlar bir sonrakine katılır)
+  const segs = [];
+  rec.marks.forEach((m, i) => {
+    const next = i < rec.marks.length - 1 ? rec.marks[i + 1].t : rec.dur;
+    const cur = { t: m.t, ekranda: m.ekranda, sure: next - m.t }, last = segs[segs.length - 1];
+    if (last && last.sure < 2.6) { last.ekranda += ' / ' + cur.ekranda; last.sure += cur.sure; } else segs.push(cur);
+  });
+  const M = TEST ? { lines: segs.map((x, i) => ({ i, text: 'deneme ' + i })), caption: 'deneme' } :
+    await panelApi('deniz_metin', { id: sc.id, t: sc.t, segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) });
+  M.lines.forEach(l => { if (segs[l.i]) segs[l.i].text = l.text; });
+  segs.forEach((x, i) => log(`Bölüm ${i}: ${x.t.toFixed(1)} sn (${x.sure.toFixed(1)}) · ${x.ekranda.slice(0, 90)}`));
+  const parts = TEST ? segs.map((x, i) => { const f = path.join(OUT, `t${i}.wav`), d = Math.min(x.sure - 0.4, 2.5);
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=f=${300 + i * 40}:d=${d.toFixed(2)}`, f]); return { file: f, t: x.t + 0.15, dur: d, text: x.text }; })
+    : await voices(segs.map(x => ({ t: x.t, text: x.text || '' })));
+  if (!parts.length) throw new Error('Deniz metni seslendirilemedi');
+  const ses = voTrack(parts, rec.dur, path.join(OUT, 'ses.wav'));
+  // sabit referans fotoğraf (her videoda aynı Deniz)
+  const ref = path.join(OUT, 'deniz-ref' + (/\.png$/i.test(sc.ref) ? '.png' : '.jpg'));
+  if (TEST) fs.copyFileSync(sc.ref, ref);
+  else { const r = await fetch(`${ADMIN}/${sc.ref}`); if (!r.ok) throw new Error('Deniz fotoğrafı indirilemedi: HTTP ' + r.status); fs.writeFileSync(ref, Buffer.from(await r.arrayBuffer())); }
+  let el = null;
+  if (sc.el) {
+    try {
+      const f = path.join(OUT, 'telefon-el.png'), r = TEST ? { ok: true, arrayBuffer: async () => fs.readFileSync(sc.el) } : await fetch(`${ADMIN}/${sc.el}`);
+      if (r.ok) { fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+        const wh = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f])).trim().split(',').map(Number);
+        const yer = ekranYeri(f, wh[0], wh[1]);
+        if (yer) el = { file: f, yer, w: wh[0], h: wh[1] }; else log('El görselinde ekran bulunamadı; çizilmiş telefon kullanılıyor'); }
+    } catch (e) { log('El görseli kullanılamadı:', e.message); }
+  }
+  const yuz = TEST ? (execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', ref, '-t', rec.dur.toFixed(2), '-vf', 'scale=720:-2,fps=30,format=yuv420p', path.join(OUT, 'yuz.mp4')]), path.join(OUT, 'yuz.mp4'))
+    : await falAvatar(ref, ses, parts, rec.dur);
+  const out = denizBirlestir(ekran, yuz, ses, rec.dur, path.join(OUT, 'deniz.mp4'), el);
+  const kapak = path.join(OUT, 'kapak.jpg');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
+  fs.writeFileSync(path.join(OUT, 'deniz-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + (M.caption || ''));
+  log('Video:', out, (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
+  if (TEST) { log('DENIZ_TEST: yükleme atlandı'); return; }
+  // içeriğe bağla (imza: içerik şu anki hâliyle)
+  const sig = (await (await api('imza')).json()).sig || '';
+  const fd = new FormData();
+  fd.append('video', new Blob([fs.readFileSync(out)], { type: 'video/mp4' }), 'deniz.mp4');
+  fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
+  fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
+  for (let deneme = 1; ; deneme++) {
+    try {
+      const r = await api('yukle', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
+      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+      if (!j.ok) throw new Error(j.error);
+      break;
+    } catch (e) { if (deneme === 3) throw new Error('Yükleme başarısız: ' + e.message); log('Yükleme hatası, tekrar:', e.message); await sleep(30000); }
+  }
+  if (ISTEK) { const f2 = new FormData(); f2.append('istek', ISTEK); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
+  log('Deniz anlatıyor tamam: içerik #' + sc.id);
+}
+
 try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
+  if (sc0.tur === 'deniz') { await denizUret(sc0); process.exit(0); }
   const sc = sc0;
   if (sc.site && typeof sc.site === 'object') {   // sitenin görünüm profili (panelden)
     P = Object.assign({}, PROFIL, sc.site, { sel: Object.assign({}, sc.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc.site.outro || {}) });

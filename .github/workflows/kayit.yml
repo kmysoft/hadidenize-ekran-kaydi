@@ -22,7 +22,7 @@ on:
 jobs:
   kayit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     # GitHub makinesi siteye ulaşamazsa iş burada bitmez: aşağıdaki "ev" işi evdeki bilgisayarda tekrar dener
     continue-on-error: true
     if: ${{ !inputs.sadece_ev }}
@@ -66,14 +66,17 @@ jobs:
           SENARYO: ${{ inputs.senaryo }}
           ISTEK: ${{ inputs.istek }}
           SURE: 48
+          FAL_KEY: ${{ secrets.FAL_KEY }}
       - id: son
         run: echo "tamam=1" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ekran-kaydi
-          path: out/*.mp4
-          retention-days: 1
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
 
   # Yedek yol: evdeki bilgisayar (self-hosted runner, etiket "ev"). Türkiye IP'siyle bağlandığı için
   # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
@@ -81,7 +84,7 @@ jobs:
     needs: kayit
     if: ${{ !cancelled() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -103,3 +106,12 @@ jobs:
           SENARYO: ${{ inputs.senaryo }}
           ISTEK: ${{ inputs.istek }}
           SURE: 48
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-kaydi-ev
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
