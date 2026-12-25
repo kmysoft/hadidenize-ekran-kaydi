@@ -30,7 +30,9 @@ uv pip install -q -p "$PY" -r req.txt "setuptools<70" >&2
 uv pip install -q -p "$PY" "basicsr @ https://github.com/XPixelGroup/BasicSR/archive/8d56e3a045f9fb3e1d8872f92ee4a4f07f886b0a.zip" gfpgan >&2
 # ekransız makinede libGL istemeyen opencv
 uv pip uninstall -q -p "$PY" opencv-python >&2 || true
-uv pip install -q -p "$PY" opencv-python-headless >&2
+uv pip install -q -p "$PY" opencv-python-headless==4.11.0.86 >&2
+# yeni paketler numpy 2 getirebiliyor; SadTalker/librosa/scipy numpy 1.23 ister
+uv pip install -q -p "$PY" numpy==1.23.4 >&2
 
 # model dosyaları (GitHub sürümlerinden, ~2 GB)
 indir() { [ -s "$2" ] || { mkdir -p "$(dirname "$2")"; curl -fL --retry 4 -o "$2.part" "$1" >&2 && mv "$2.part" "$2"; }; }
@@ -43,6 +45,6 @@ indir https://github.com/xinntao/facexlib/releases/download/v0.1.0/detection_Res
 indir https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.4.pth SadTalker/gfpgan/weights/GFPGANv1.4.pth
 indir https://github.com/xinntao/facexlib/releases/download/v0.2.2/parsing_parsenet.pth SadTalker/gfpgan/weights/parsing_parsenet.pth
 
-"$PY" -c "import torch, cv2, librosa, face_alignment; print('torch', torch.__version__, 'çekirdek', torch.get_num_threads())" >&2
+"$PY" -c "import numpy, torch, cv2, librosa, scipy.ndimage, face_alignment, gfpgan; print('numpy', numpy.__version__); print('torch', torch.__version__, 'çekirdek', torch.get_num_threads())" >&2
 touch "$KOK/.tamam"
 echo "$KOK"
