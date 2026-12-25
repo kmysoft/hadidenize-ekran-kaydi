@@ -793,12 +793,19 @@ async function denizUret(sc) {
 }
 // yerel deneme: DENIZ_TEST=1 → panel, seslendirme ve fal yerine sahte veriler (yalnızca kayıt ve birleştirme denenir)
 const TEST = process.env.DENIZ_TEST === '1';
+// sunucu evdeki bağlantıdan zaman zaman geç yanıt veriyor: ağ hatasında 4 kez dene
+async function getir(url, init) {
+  for (let i = 1; ; i++) {
+    try { return await fetch(url, { signal: AbortSignal.timeout(120000), ...(init || {}) }); }
+    catch (e) { if (i >= 4 || !agHatasi(e)) throw e; log('İndirme hatası, tekrar denenecek:', e.message); await sleep(20000 * i); }
+  }
+}
 async function denizUret1(sc) {
   if (!TEST && (!ADMIN || !TOKEN)) throw new Error('HD_ADMIN/HD_TOKEN yok');
   // FAL_KEY yoksa (ya da DENIZ_MODEL=yerel) ücretsiz SadTalker yolu: yavaş olduğu için yalnızca evdeki bilgisayarda çalışır
   const yerel = !TEST && (process.env.DENIZ_MODEL === 'yerel' || !(process.env.FAL_KEY || '').trim());
   if (yerel && process.env.RUNNER_ENVIRONMENT === 'github-hosted') throw new EveBirak('Ücretsiz Deniz videosu evdeki bilgisayarda üretilecek');
-  const api = (islem, init) => fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
   log('Deniz anlatıyor:', sc.title, '·', sc.path);
   const rec = await record(sc);
@@ -823,11 +830,11 @@ async function denizUret1(sc) {
   // sabit referans fotoğraf (her videoda aynı Deniz)
   const ref = path.join(OUT, 'deniz-ref' + (/\.png$/i.test(sc.ref) ? '.png' : '.jpg'));
   if (TEST) fs.copyFileSync(sc.ref, ref);
-  else { const r = await fetch(`${ADMIN}/${sc.ref}`); if (!r.ok) throw new Error('Deniz fotoğrafı indirilemedi: HTTP ' + r.status); fs.writeFileSync(ref, Buffer.from(await r.arrayBuffer())); }
+  else { const r = await getir(`${ADMIN}/${sc.ref}`); if (!r.ok) throw new Error('Deniz fotoğrafı indirilemedi: HTTP ' + r.status); fs.writeFileSync(ref, Buffer.from(await r.arrayBuffer())); }
   let el = null;
   if (sc.el) {
     try {
-      const f = path.join(OUT, 'telefon-el.png'), r = TEST ? { ok: true, arrayBuffer: async () => fs.readFileSync(sc.el) } : await fetch(`${ADMIN}/${sc.el}`);
+      const f = path.join(OUT, 'telefon-el.png'), r = TEST ? { ok: true, arrayBuffer: async () => fs.readFileSync(sc.el) } : await getir(`${ADMIN}/${sc.el}`);
       if (r.ok) { fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
         const wh = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f])).trim().split(',').map(Number);
         const yer = ekranYeri(f, wh[0], wh[1]);
