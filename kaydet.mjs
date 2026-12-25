@@ -58,7 +58,7 @@ const _fetch = globalThis.fetch;
 globalThis.fetch = (u, o = {}) => _fetch(u, { ...o, headers: { 'User-Agent': TARAYICI_UA, 'Accept-Language': 'tr-TR,tr;q=0.9', ...(o.headers || {}) } });
 
 // sunucuya ulaşılamadı mı? (zaman aşımı, bağlantı kesildi, bot koruması) — kod hatası değil. Sertifika hatası kalıcı bir ayar sorunudur: mail gelsin.
-const AG_HATASI = /timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|One moment, please|bot koruması/i;
+const AG_HATASI = /terminated|other side closed|UND_ERR|timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|One moment, please|bot koruması/i;
 const agHatasi = e => AG_HATASI.test(String(e && (e.message || e)) + ' ' + String(e && e.cause && e.cause.message || ''));
 class Erisilemedi extends Error {}
 class EveBirak extends Error {}   // bu iş GitHub makinesinde yapılmaz: hata yazmadan çık, "ev" işi devralır
@@ -423,7 +423,7 @@ function encode({ frames, end }, name) {
 
 /** Paneldeki kayit-api.php'ye JSON istek */
 async function panelApi(islem, body) {
-  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=${islem}`, { method: 'POST', headers: { 'X-Token': TOKEN.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await getir(`${ADMIN}/ig/kayit-api.php?islem=${islem}`, { method: 'POST', headers: { 'X-Token': TOKEN.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(240000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) throw new Error(islem + ': ' + j.error);
   return j;
