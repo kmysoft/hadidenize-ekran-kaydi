@@ -823,6 +823,33 @@ function ekranYeri(png, w, h) {
 }
 
 /** Son video: üstte Deniz, altta telefonda ekran kaydı, Deniz'in yapay zekâ etiketi, bizim ses izimiz */
+/** UGC görünümü: Deniz üst alanı tam kaplar; söylediği veri o anda altta bir "sticker" olarak belirir (Reels'teki yazı etiketleri gibi).
+ *  Döner: 1080x880 video */
+function ugcKartlar(yuz, dur, kartlar) {
+  const W = DZ.W, H = DZ.YUZ_H, out = path.join(OUT, 'yuz-ugc.mp4');
+  const F7 = dzAsset('Manrope-700.ttf'), F5 = dzAsset('Manrope-500.ttf');
+  const yaz = (ad, t) => { const f = path.join(OUT, 'ugc-' + ad + '.txt'); fs.writeFileSync(f, t); return f; };
+  const f = [`scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}:(iw-${W})/2:(ih-${H})*0.22`];
+  const vs = 64, es = 34, px = 34, py = 22;
+  kartlar.forEach((k, i) => {
+    const t0 = k.t + 0.15, t1 = Math.min(i + 1 < kartlar.length ? kartlar[i + 1].t : dur, t0 + 4.5);
+    if (t1 - t0 < 0.6) return;
+    // kutu genişliği yaklaşık: en uzun satır (Manrope ~0.58em/karakter)
+    const w = Math.round(Math.max(k.deger.length * vs * 0.6, (k.etiket || '').length * es * 0.53)) + px * 2;
+    const h = py * 2 + vs + (k.etiket ? es + 10 : 0);
+    const x = Math.round(W * 0.06), y = Math.round(H * 0.86) - h;
+    const en = `between(t,${t0.toFixed(2)},${t1.toFixed(2)})`;
+    f.push(`drawbox=x=${x + 6}:y=${y + 8}:w=${w}:h=${h}:color=black@0.25:t=fill:enable='${en}'`,
+      `drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=white@0.96:t=fill:enable='${en}'`,
+      `drawbox=x=${x}:y=${y}:w=10:h=${h}:color=0xFF9F1C:t=fill:enable='${en}'`,
+      `drawtext=fontfile=${F7}:textfile=${yaz('d' + i, k.deger)}:expansion=none:fontsize=${vs}:fontcolor=0x06344D:x=${x + px}:y=${y + py - 6}:enable='${en}'`);
+    if (k.etiket) f.push(`drawtext=fontfile=${F5}:textfile=${yaz('e' + i, k.etiket)}:expansion=none:fontsize=${es}:fontcolor=0x3C4B55:x=${x + px}:y=${y + py + vs + 4}:enable='${en}'`);
+  });
+  f.push('format=yuv420p');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', yuz, '-vf', f.join(','), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', out]);
+  return out;
+}
+
 /** Sunum tahtası: yüz videosunu üst alana (1080x880) yerleştirir; sahnedeki yeşil tahtanın (yoksa sol tarafa çizilen tahtanın)
  *  içine başlık ve Deniz'in söylediği veriler kart kart, konuştuğu anda belirir. Döner: 1080x880 video */
 function panoCiz(yuz, dur, kartlar, baslik, alt) {
@@ -934,6 +961,7 @@ async function denizUret1(sc) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
   log('Deniz anlatıyor:', sc.title, '·', sc.path);
+  if (sc.ref_not) log('Not:', sc.ref_not);
   const rec = await record(sc);
   const ekran = encode(rec, 'ekran.mp4');
   fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
@@ -956,7 +984,7 @@ async function denizUret1(sc) {
   if (!parts.length) throw new Error('Deniz metni seslendirilemedi');
   // her sesin tahtaya yazılacak verisi: ait olduğu bölümden
   parts.forEach(p => { const sg = [...segs].reverse().find(x => x.t <= p.t + 0.05); p.pano = sg && sg.pano && sg.text === p.text ? sg.pano : null; });
-  const pano = sc.pano === false ? null : { baslik: sc.baslik || '', alt: sc.alt || '' };
+  const pano = sc.pano === false ? null : { baslik: sc.baslik || '', alt: sc.alt || '', stil: sc.pano_stil || 'ugc' };
   const ses = voTrack(parts, rec.dur, path.join(OUT, 'ses.wav'));
   // sabit referans fotoğraf (her videoda aynı Deniz)
   const ref = path.join(OUT, 'deniz-ref' + (/\.png$/i.test(sc.ref) ? '.png' : '.jpg'));
@@ -993,7 +1021,11 @@ async function denizUret1(sc) {
 /** Birleştir, kapak çıkar, panele yükle */
 async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, pano) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
-  if (pano) yuz = panoCiz(yuz, dur, parts.filter(p => p.pano && p.pano.deger).map(p => ({ t: p.t, deger: String(p.pano.deger).slice(0, 18), etiket: String(p.pano.etiket || '').slice(0, 34) })), pano.baslik, pano.alt);
+  if (pano) {
+    const kartlar = parts.filter(p => p.pano && p.pano.deger).map(p => ({ t: p.t, deger: String(p.pano.deger).slice(0, 18), etiket: String(p.pano.etiket || '').slice(0, 34) }));
+    // stil: "ugc" (Deniz tam ekran, veriler sticker olarak; varsayılan) ya da "tahta" (sunum tahtası)
+    yuz = pano.stil === 'tahta' ? panoCiz(yuz, dur, kartlar, pano.baslik, pano.alt) : ugcKartlar(yuz, dur, kartlar);
+  }
   const out = denizBirlestir(ekran, yuz, ses, dur, path.join(OUT, 'deniz.mp4'), el);
   const kapak = path.join(OUT, 'kapak.jpg');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
