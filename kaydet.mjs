@@ -728,7 +728,8 @@ function konusmaDilimleri(parts, dur) {
   const dilim = [];
   for (const p of [...parts].sort((x, y) => x.t - y.t)) {
     const a = Math.max(0, p.t - 0.15), b = Math.min(dur, p.t + p.dur + 0.3), l = dilim[dilim.length - 1];
-    if (l && a - l.b < 0.8) l.b = Math.max(l.b, b); else dilim.push({ a, b });
+    // yalnızca neredeyse bitişik cümleler birleşir (uzun dilimler paralel işler arasında dengesizlik yaratıyordu)
+    if (l && a - l.b < 0.2 && l.b - l.a < 6) l.b = Math.max(l.b, b); else dilim.push({ a: l ? Math.max(a, l.b) : a, b });
   }
   if (!dilim.length) dilim.push({ a: 0, b: dur });
   return dilim;
