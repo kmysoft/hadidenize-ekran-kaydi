@@ -145,6 +145,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - run: sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/download-artifact@v4
         with:
@@ -181,6 +184,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - run: sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/download-artifact@v4
         with:
@@ -225,6 +231,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - uses: actions/download-artifact@v4
         with:
           name: deniz-yuz
