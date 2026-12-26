@@ -126,12 +126,35 @@ jobs:
             out/*.mp4
             out/*.txt
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      # evdeki bağlantıdan GitHub'a yükleme zaman zaman zaman aşımına uğruyor: 3 kez dene
+      - id: ara1
+        uses: actions/upload-artifact@v4
         if: steps.kaydet.outputs.deniz == '1'
+        continue-on-error: true
         with:
           name: deniz-ara
           path: out/deniz-ara/
           retention-days: 1
+      - if: steps.kaydet.outputs.deniz == '1' && steps.ara1.outcome == 'failure'
+        run: sleep 60
+      - id: ara2
+        uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1' && steps.ara1.outcome == 'failure'
+        continue-on-error: true
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+          overwrite: true
+      - if: steps.kaydet.outputs.deniz == '1' && steps.ara2.outcome == 'failure'
+        run: sleep 120
+      - uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1' && steps.ara2.outcome == 'failure'
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+          overwrite: true
 
   # "Deniz anlatıyor" ücretsiz dudak senkronu: SadTalker GitHub'ın kendi sunucusunda (depo herkese açık → ücretsiz).
   # Siteye bağlanmaz; yalnızca kayıt işinin bıraktığı ses ve fotoğrafla Deniz'in konuşan yüzünü üretir.
