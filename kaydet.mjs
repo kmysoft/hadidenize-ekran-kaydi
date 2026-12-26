@@ -705,7 +705,26 @@ async function falAvatar(imgFile, voWav, parts, dur) {
 }
 
 /** Ücretsiz yol (FAL_KEY yoksa): SadTalker evdeki bilgisayarda, yalnızca işlemciyle. İlk seferde kendini kurar (deniz/sadtalker-kur.sh). */
-async function yerelAvatar(imgFile, voWav, parts, dur) {
+/** Konuşulan anlar: sesin bulunduğu aralıklar (birbirine yakın olanlar birleşir) */
+function konusmaDilimleri(parts, dur) {
+  const dilim = [];
+  for (const p of [...parts].sort((x, y) => x.t - y.t)) {
+    const a = Math.max(0, p.t - 0.15), b = Math.min(dur, p.t + p.dur + 0.3), l = dilim[dilim.length - 1];
+    if (l && a - l.b < 0.8) l.b = Math.max(l.b, b); else dilim.push({ a, b });
+  }
+  if (!dilim.length) dilim.push({ a: 0, b: dur });
+  return dilim;
+}
+/** Dilimleri N paralel işe dengeli böl (en uzundan başlayarak en boş işe) → her iş için dilim sıra numaraları */
+function dilimPaylari(dilim, n) {
+  const pay = Array.from({ length: n }, () => ({ s: 0, i: [] }));
+  dilim.map((d, i) => ({ i, L: d.b - d.a })).sort((x, y) => y.L - x.L).forEach(x => { const m = pay.reduce((a, b) => (b.s < a.s ? b : a)); m.s += x.L; m.i.push(x.i); });
+  return pay.map(p => p.i.sort((x, y) => x - y));
+}
+
+/** Ücretsiz yol: SadTalker yalnızca işlemciyle. İlk seferde kendini kurar (deniz/sadtalker-kur.sh).
+ *  parca = {k, n}: n paralel işten k'ıncısı yalnızca kendi payını üretir ve deniz-ara/parca-k.{mp4,json} bırakır. */
+async function yerelAvatar(imgFile, voWav, parts, dur, parca) {
   const kur = new URL('./deniz/sadtalker-kur.sh', import.meta.url).pathname;
   log('Ücretsiz dudak senkronu (SadTalker) hazırlanıyor…');
   const kok = String(execFileSync('bash', [kur], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 60 * 60000 })).trim().split('\n').pop();
@@ -713,21 +732,19 @@ async function yerelAvatar(imgFile, voWav, parts, dur) {
   // büyük fotoğraf her karede yapıştırmayı yavaşlatır: 720 px genişliğe indir
   const img = path.join(OUT, 'deniz-yerel.png');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', imgFile, '-vf', 'scale=720:-2', img]);
-  const [IW, IH] = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', img])).trim().split(',').map(Number);
   // yalnızca konuşulan anlar işlenir (en pahalı adım kare başına yüz üretimi); aradaki sessizlikte sabit fotoğraf
-  const dilim = [];
-  for (const p of [...parts].sort((x, y) => x.t - y.t)) {
-    const a = Math.max(0, p.t - 0.15), b = Math.min(dur, p.t + p.dur + 0.3), l = dilim[dilim.length - 1];
-    if (l && a - l.b < 0.8) l.b = Math.max(l.b, b); else dilim.push({ a, b });
-  }
-  if (!dilim.length) dilim.push({ a: 0, b: dur });
+  const tum = konusmaDilimleri(parts, dur);
+  const secili = parca ? dilimPaylari(tum, parca.n)[parca.k] : tum.map((d, i) => i);
+  const ara = path.join(OUT, 'deniz-ara');
+  if (parca && !secili.length) { fs.writeFileSync(path.join(ara, `parca-${parca.k}.json`), JSON.stringify({ dilim: [] })); log('Bu işe düşen konuşma yok'); return null; }
+  const dilim = secili.map(i => tum[i]);
   const sonDir = path.join(OUT, 'sadtalker'); fs.rmSync(sonDir, { recursive: true, force: true }); fs.mkdirSync(sonDir, { recursive: true });
   const wav = path.join(OUT, 'ses-yerel.wav');
   const af = dilim.map((d, i) => `[0:a]atrim=${d.a.toFixed(3)}:${d.b.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`).join(';') + ';' + dilim.map((d, i) => `[a${i}]`).join('') + `concat=n=${dilim.length}:v=0:a=1[ao]`;
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', voWav, '-filter_complex', af, '-map', '[ao]', '-ac', '1', '-ar', '16000', wav]);
   const konusma = dilim.reduce((s, d) => s + d.b - d.a, 0);
   const cek = String(Math.max(1, os.cpus().length));
-  log(`SadTalker: ${dilim.length} parça, ${konusma.toFixed(1)} sn konuşma (toplam ${dur.toFixed(1)} sn), ${cek} çekirdek`);
+  log(`SadTalker: ${dilim.length}/${tum.length} parça, ${konusma.toFixed(1)} sn konuşma (toplam ${dur.toFixed(1)} sn), ${cek} çekirdek` + (parca ? `, iş ${parca.k + 1}/${parca.n}` : ''));
   try { log('Makine:', String(execFileSync('bash', ['-c', 'echo "$(nproc) çekirdek, yük $(cut -d" " -f1-3 /proc/loadavg)"; free -m | sed -n 2,3p | tr -s " "; grep -m1 "model name" /proc/cpuinfo'])).replace(/\s+/g, ' ').trim()); } catch { /* yoksa geç */ }
   const LIMIT = Number(process.env.DENIZ_YEREL_DK || 200);
   const t0 = Date.now();
@@ -752,19 +769,37 @@ async function yerelAvatar(imgFile, voWav, parts, dur) {
   });
   const kv = path.join(sonDir, 'konusma.mp4');
   if (!fs.existsSync(kv)) throw new Error('SadTalker videosu oluşmadı');
-  // sabit fotoğrafın üstüne konuşma parçalarını kendi zamanlarında, kısa geçişle bindir
+  log('SadTalker bitti:', ((Date.now() - t0) / 60000).toFixed(1), 'dk');
+  if (parca) {
+    fs.copyFileSync(kv, path.join(ara, `parca-${parca.k}.mp4`));
+    fs.writeFileSync(path.join(ara, `parca-${parca.k}.json`), JSON.stringify({ dilim }));
+    return null;
+  }
+  return yuzBirlestir(img, dur, [{ clip: kv, dilim }]);
+}
+
+/** Sabit fotoğrafın üstüne konuşma klipleri, her dilim kendi zamanında ve kısa geçişle → out/yuz.mp4
+ *  kumeler: [{clip, dilim:[{a,b}…]}] (klip, dilimlerin art arda eklenmiş hâli) */
+function yuzBirlestir(img, dur, kumeler) {
+  const [IW, IH] = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', img])).trim().split(',').map(Number);
   const out = path.join(OUT, 'yuz.mp4');
-  const fc = [`[0:v]fps=25,scale=${IW}:${IH},setsar=1,format=yuv420p[b0]`, `[1:v]fps=25,scale=${IW}:${IH},setsar=1,format=yuva420p,split=${dilim.length}${dilim.map((d, i) => `[k${i}]`).join('')}`];
-  let o = 0, son = 'b0';
-  dilim.forEach((d, i) => {
-    const L = d.b - d.a, f = Math.min(0.15, L / 4);
-    fc.push(`[k${i}]trim=${o.toFixed(3)}:${(o + L).toFixed(3)},setpts=PTS-STARTPTS,fade=t=in:st=0:d=${f.toFixed(2)}:alpha=1,fade=t=out:st=${(L - f).toFixed(3)}:d=${f.toFixed(2)}:alpha=1,setpts=PTS+${d.a.toFixed(3)}/TB[p${i}]`,
-      `[${son}][p${i}]overlay=0:0:eof_action=pass[b${i + 1}]`);
-    son = 'b' + (i + 1); o += L;
+  const girdi = ['-loop', '1', '-t', dur.toFixed(2), '-i', img];
+  const fc = [`[0:v]fps=25,scale=${IW}:${IH},setsar=1,format=yuv420p[b0]`];
+  let son = 'b0', n = 0;
+  kumeler.filter(k => k.dilim.length).forEach((k, ki) => {
+    girdi.push('-i', k.clip);
+    fc.push(`[${ki + 1}:v]fps=25,scale=${IW}:${IH},setsar=1,format=yuva420p,split=${k.dilim.length}${k.dilim.map((d, i) => `[k${ki}_${i}]`).join('')}`);
+    let o = 0;
+    k.dilim.forEach((d, i) => {
+      const L = d.b - d.a, f = Math.min(0.15, L / 4);
+      fc.push(`[k${ki}_${i}]trim=${o.toFixed(3)}:${(o + L).toFixed(3)},setpts=PTS-STARTPTS,fade=t=in:st=0:d=${f.toFixed(2)}:alpha=1,fade=t=out:st=${(L - f).toFixed(3)}:d=${f.toFixed(2)}:alpha=1,setpts=PTS+${d.a.toFixed(3)}/TB[p${n}]`,
+        `[${son}][p${n}]overlay=0:0:eof_action=pass[b${n + 1}]`);
+      son = 'b' + (n + 1); n++; o += L;
+    });
   });
-  execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-t', dur.toFixed(2), '-i', img, '-i', kv, '-filter_complex', fc.join(';'), '-map', `[${son}]`,
+  execFileSync('ffmpeg', ['-y', '-v', 'error', ...girdi, '-filter_complex', fc.join(';'), '-map', `[${son}]`,
     '-t', dur.toFixed(2), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', out]);
-  log('Deniz videosu hazır (ücretsiz yol):', ((Date.now() - t0) / 60000).toFixed(1), 'dk');
+  log('Deniz yüz videosu hazır:', n, 'konuşma parçası');
   return out;
 }
 
@@ -941,16 +976,27 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek) {
 async function denizYuzAsamasi() {
   const ara = path.join(OUT, 'deniz-ara'), d = JSON.parse(fs.readFileSync(path.join(ara, 'durum.json'), 'utf8'));
   log('Deniz yüz videosu üretiliyor:', d.sc.title, '·', d.dur.toFixed(1), 'sn');
-  const yuz = await yerelAvatar(path.join(ara, d.ref), path.join(ara, 'ses.wav'), d.parts, d.dur);
-  fs.copyFileSync(yuz, path.join(ara, 'yuz.mp4'));
+  const m = String(process.env.DENIZ_PARCA || '').match(/^(\d+)\/(\d+)$/);
+  const yuz = await yerelAvatar(path.join(ara, d.ref), path.join(ara, 'ses.wav'), d.parts, d.dur, m ? { k: Number(m[1]), n: Number(m[2]) } : null);
+  if (yuz) fs.copyFileSync(yuz, path.join(ara, 'yuz.mp4'));
 }
 // "bitir" aşaması: deniz-ara/ (kayıt, ses, yüz) → birleştir ve panele yükle
 async function denizBitirAsamasi() {
   const ara = path.join(OUT, 'deniz-ara'), d = JSON.parse(fs.readFileSync(path.join(ara, 'durum.json'), 'utf8'));
-  if (!fs.existsSync(path.join(ara, 'yuz.mp4'))) throw new Error('Yüz videosu yok');
+  if (!fs.existsSync(path.join(ara, 'yuz.mp4'))) {
+    // paralel işlerin parçalarından yüz videosunu kur
+    const js = fs.readdirSync(ara).filter(f => /^parca-\d+\.json$/.test(f));
+    if (!js.length) throw new Error('Yüz videosu yok');
+    const img = path.join(OUT, 'deniz-yerel.png');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', path.join(ara, d.ref), '-vf', 'scale=720:-2', img]);
+    const kumeler = js.map(f => ({ clip: path.join(ara, f.replace('.json', '.mp4')), dilim: JSON.parse(fs.readFileSync(path.join(ara, f), 'utf8')).dilim }));
+    const eksik = kumeler.filter(k => k.dilim.length && !fs.existsSync(k.clip));
+    if (eksik.length) throw new Error('Eksik yüz parçası: ' + eksik.map(k => path.basename(k.clip)).join(', '));
+    fs.copyFileSync(yuzBirlestir(img, d.dur, kumeler), path.join(ara, 'yuz.mp4'));
+  }
   const el = d.el && fs.existsSync(path.join(ara, 'el.png')) ? { file: path.join(ara, 'el.png'), ...d.el } : null;
-  if (!ISTEK) throw new Error('İstek kodu yok (ISTEK)');
-  const sc = await scenario();
+  if (!ISTEK && !TEST) throw new Error('İstek kodu yok (ISTEK)');
+  const sc = TEST ? d.sc : await scenario();
   if (Number(sc.id) !== Number(d.sc.id)) throw new Error(`İstek başka içeriğe ait (#${sc.id} ≠ #${d.sc.id})`);
   d.sc = sc;
   try { await denizBitir(sc, path.join(ara, 'ekran.mp4'), path.join(ara, 'yuz.mp4'), path.join(ara, 'ses.wav'), d.dur, el, d.parts, d.caption, ISTEK); }

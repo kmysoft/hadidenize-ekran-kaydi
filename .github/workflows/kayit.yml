@@ -140,6 +140,11 @@ jobs:
     if: ${{ !cancelled() && (needs.kayit.outputs.deniz == '1' || needs.ev.outputs.deniz == '1') }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
+    # konuşma parçaları 4 sunucuya bölünür (her biri ücretsiz); hepsi bitince "bitir" birleştirir
+    strategy:
+      fail-fast: true
+      matrix:
+        parca: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -162,11 +167,14 @@ jobs:
         run: node kaydet.mjs
         env:
           DENIZ_ASAMA: yuz
+          DENIZ_PARCA: ${{ matrix.parca }}/4
           DENIZ_YEREL_DK: 320
       - uses: actions/upload-artifact@v4
         with:
-          name: deniz-yuz
-          path: out/deniz-ara/
+          name: deniz-yuz-${{ matrix.parca }}
+          path: |
+            out/deniz-ara/parca-*.mp4
+            out/deniz-ara/parca-*.json
           retention-days: 1
           overwrite: true
 
@@ -190,7 +198,12 @@ jobs:
       - run: sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/download-artifact@v4
         with:
-          name: deniz-yuz
+          name: deniz-ara
+          path: out/deniz-ara
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deniz-yuz-*
+          merge-multiple: true
           path: out/deniz-ara
       - name: SSL ara sertifikası
         env:
@@ -236,7 +249,12 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - uses: actions/download-artifact@v4
         with:
-          name: deniz-yuz
+          name: deniz-ara
+          path: out/deniz-ara
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deniz-yuz-*
+          merge-multiple: true
           path: out/deniz-ara
       - name: Birleştir ve yükle (evden)
         run: node kaydet.mjs
