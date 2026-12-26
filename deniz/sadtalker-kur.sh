@@ -9,6 +9,8 @@ mkdir -p "$KOK"; cd "$KOK"
 exec 9>"$KOK/.kilit"; flock 9   # aynı anda iki runner kurmasın
 
 YAMA="$(cd "$(dirname "$0")" && pwd)/sadtalker-yama.py"
+# önbellekten gelen kurulumda python bağlantısı kırık olabilir: çalışmıyorsa ortamı baştan kur
+if [ -f "$KOK/.tamam" ] && ! "$KOK/venv/bin/python" -c "import torch" >/dev/null 2>&1; then echo "Kurulum eksik, python ortamı yeniden kuruluyor" >&2; rm -rf "$KOK/venv" "$KOK/.tamam"; fi
 if [ -f "$KOK/.tamam" ]; then python3 "$YAMA" "$KOK/SadTalker" >&2; echo "$KOK"; exit 0; fi
 echo "SadTalker kuruluyor: $KOK" >&2
 

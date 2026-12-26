@@ -161,8 +161,11 @@ jobs:
       - name: SadTalker önbelleği
         uses: actions/cache@v4
         with:
-          path: ~/.cache/hd-sadtalker
-          key: sadtalker-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh') }}
+          # python yorumlayıcısı (uv) da önbelleğe girer; yoksa ortamdaki bağlantı kırılır
+          path: |
+            ~/.cache/hd-sadtalker
+            ~/.local/share/uv/python
+          key: sadtalker-v2-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh') }}
       - name: Deniz'in yüzü (SadTalker)
         run: node kaydet.mjs
         env:
