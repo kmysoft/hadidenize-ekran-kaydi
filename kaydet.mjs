@@ -905,7 +905,9 @@ async function denizUret1(sc) {
     if (last && last.sure < 2.6) { last.ekranda += ' / ' + cur.ekranda; last.sure += cur.sure; } else segs.push(cur);
   });
   const M = TEST ? { lines: segs.map((x, i) => ({ i, text: 'deneme ' + i })), caption: 'deneme' } :
-    await panelApi('deniz_metin', { id: sc.id, t: sc.t, segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) });
+    await (async () => { for (let i = 1; ; i++) {   // Gemini ara sıra boş dönüyor: 3 kez dene
+      try { return await panelApi('deniz_metin', { id: sc.id, t: sc.t, segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) }); }
+      catch (e) { if (i >= 3) throw e; log('Deniz metni üretilemedi, tekrar denenecek:', e.message); await sleep(30000 * i); } } })();
   M.lines.forEach(l => { if (segs[l.i]) segs[l.i].text = l.text; });
   segs.forEach((x, i) => log(`Bölüm ${i}: ${x.t.toFixed(1)} sn (${x.sure.toFixed(1)}) · ${x.ekranda.slice(0, 90)}`));
   const parts = TEST ? segs.map((x, i) => { const f = path.join(OUT, `t${i}.wav`), d = Math.min(x.sure - 0.4, 2.5);
