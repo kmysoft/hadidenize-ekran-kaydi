@@ -617,6 +617,24 @@ const DZ = { W: 1080, H: 1920, YUZ_H: 880, SX: 280, SY: 956, SW: 520, SH: 924, E
 const dzAsset = f => new URL('./deniz/' + f, import.meta.url).pathname;
 
 /** Seslerden tek ses izi (video zaman çizelgesine yerleşik; sığmayan cümle en çok %35 hızlanır) */
+/** Deniz'in sesi: tüm cümleler AYNI hızda (tek tek hızlandırma yok). Cümle sığmazsa sonrakiler kayar;
+ *  toplam yine taşarsa hepsi birlikte en çok %10 hızlanır. */
+function denizSes(parts, dur, out) {
+  parts.sort((a, b) => a.t - b.t);
+  const BOS = 0.35, son = dur - 0.6;
+  const yerles = g => { let t = 0; parts.forEach((p, i) => { p.t = Math.max(p.t0 ?? (p.t0 = p.t), i ? t + BOS : 0); t = p.t + p.dur / g; }); return t; };
+  let g = 1, bitis = yerles(1);
+  if (bitis > son) { g = Math.min(1.1, 1 + (bitis - son) / bitis * 1.05); bitis = yerles(g); }
+  parts.forEach(p => { p.tempo = g; });
+  log(`Ses hızı: ${g.toFixed(2)}x (hepsi aynı), konuşma ${bitis.toFixed(1)} / ${dur.toFixed(1)} sn`);
+  const D = dur.toFixed(2), args = ['-y', '-v', 'error'], fc = [];
+  parts.forEach(p => args.push('-i', p.file));
+  parts.forEach((p, i) => fc.push(`[${i}:a]aresample=48000,aformat=channel_layouts=mono${g > 1.01 ? `,atempo=${g.toFixed(3)}` : ''},adelay=${Math.round(p.t * 1000)}:all=1[a${i}]`));
+  fc.push(`${parts.map((_, i) => `[a${i}]`).join('')}amix=inputs=${parts.length}:normalize=0:dropout_transition=0,apad,atrim=0:${D},loudnorm=I=-14:TP=-1.5:LRA=11[o]`);
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '[o]', '-ar', '48000', '-ac', '1', out], { stdio: 'inherit' });
+  return out;
+}
+
 function voTrack(parts, dur, out) {
   parts.sort((a, b) => a.t - b.t);
   for (let i = 0; i < parts.length; i++) {
@@ -985,7 +1003,7 @@ async function denizUret1(sc) {
   // her sesin tahtaya yazılacak verisi: ait olduğu bölümden
   parts.forEach(p => { const sg = [...segs].reverse().find(x => x.t <= p.t + 0.05); p.pano = sg && sg.pano && sg.text === p.text ? sg.pano : null; });
   const pano = sc.pano === false ? null : { baslik: sc.baslik || '', alt: sc.alt || '', stil: sc.pano_stil || 'ugc' };
-  const ses = voTrack(parts, rec.dur, path.join(OUT, 'ses.wav'));
+  const ses = denizSes(parts, rec.dur, path.join(OUT, 'ses.wav'));
   // sabit referans fotoğraf (her videoda aynı Deniz)
   const ref = path.join(OUT, 'deniz-ref' + (/\.png$/i.test(sc.ref) ? '.png' : '.jpg'));
   if (TEST) fs.copyFileSync(sc.ref, ref);
@@ -1002,12 +1020,18 @@ async function denizUret1(sc) {
   }
   if (ghYuz) {
     const ara = path.join(OUT, 'deniz-ara'); fs.rmSync(ara, { recursive: true, force: true }); fs.mkdirSync(ara, { recursive: true });
+    // arka plan: plajın kendi fotoğrafı (sitedeki ana fotoğraf); GitHub sunucusunda Deniz'in arkasına yerleştirilir
+    let arka = '';
+    if (sc.arka) {
+      const af = path.join(ara, 'arka' + (path.extname(sc.arka.split('?')[0]) || '.jpg'));
+      try { if (await indirDosya(sc.arka, af)) arka = path.basename(af); } catch (e) { log('Plaj fotoğrafı indirilemedi:', e.message); }
+    }
     fs.copyFileSync(ekran, path.join(ara, 'ekran.mp4')); fs.copyFileSync(ses, path.join(ara, 'ses.wav'));
     fs.copyFileSync(ref, path.join(ara, 'ref' + path.extname(ref)));
     if (el) fs.copyFileSync(el.file, path.join(ara, 'el.png'));
     // depo herkese açık: ara dosyalara yükleme anahtarı (sc.t) ve istek kodu yazılmaz; "bitir" işi onları panelden yeniden alır
     fs.writeFileSync(path.join(ara, 'durum.json'), JSON.stringify({ sc: { id: sc.id, title: sc.title }, dur: rec.dur,
-      parts: parts.map(p => ({ t: p.t, dur: p.dur, text: p.text, pano: p.pano || null })), caption: M.caption || '', ref: 'ref' + path.extname(ref), pano,
+      parts: parts.map(p => ({ t: p.t, dur: p.dur, text: p.text, pano: p.pano || null })), caption: M.caption || '', ref: 'ref' + path.extname(ref), pano, arka,
       el: el ? { yer: el.yer, w: el.w, h: el.h } : null }));
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'deniz=1\n');
     log('Kayıt ve ses hazır; Deniz\'in yüzü GitHub sunucusunda üretilecek (ücretsiz)');
@@ -1050,12 +1074,28 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   log('Deniz anlatıyor tamam: içerik #' + sc.id);
 }
 
+/** Deniz'in fotoğrafındaki arka planı plaj fotoğrafıyla değiştir (rembg, ücretsiz; bir kez kurulur) → sahne.png */
+function sahneKur(ref, arka, out) {
+  const py = path.join(os.homedir(), '.cache', 'hd-rembg', 'bin', 'python');
+  if (!fs.existsSync(py)) {
+    log('Arka plan aracı (rembg) kuruluyor…');
+    execFileSync('bash', ['-c', `python3 -m venv "${path.dirname(path.dirname(py))}" && "${py}" -m pip install -q rembg onnxruntime pillow`], { stdio: 'inherit', timeout: 15 * 60000 });
+  }
+  execFileSync(py, [new URL('./deniz/arka.py', import.meta.url).pathname, ref, arka, out], { stdio: 'inherit', timeout: 15 * 60000, env: { ...process.env, U2NET_HOME: path.join(os.homedir(), '.cache', 'hd-rembg', 'model') } });
+  log('Sahne: Deniz plaj fotoğrafının önünde');
+  return out;
+}
+
 // "yuz" aşaması (GitHub sunucusu): deniz-ara/ içindeki ses ve fotoğraftan SadTalker ile yüz videosu → deniz-ara/yuz.mp4
 async function denizYuzAsamasi() {
   const ara = path.join(OUT, 'deniz-ara'), d = JSON.parse(fs.readFileSync(path.join(ara, 'durum.json'), 'utf8'));
   log('Deniz yüz videosu üretiliyor:', d.sc.title, '·', d.dur.toFixed(1), 'sn');
   const m = String(process.env.DENIZ_PARCA || '').match(/^(\d+)\/(\d+)$/);
-  const yuz = await yerelAvatar(path.join(ara, d.ref), path.join(ara, 'ses.wav'), d.parts, d.dur, m ? { k: Number(m[1]), n: Number(m[2]) } : null);
+  let ref = path.join(ara, d.ref);
+  if (d.arka && fs.existsSync(path.join(ara, d.arka))) {
+    try { ref = sahneKur(ref, path.join(ara, d.arka), path.join(ara, 'sahne.png')); } catch (e) { log('Arka plan değiştirilemedi, fotoğraf olduğu gibi:', e.message); }
+  }
+  const yuz = await yerelAvatar(ref, path.join(ara, 'ses.wav'), d.parts, d.dur, m ? { k: Number(m[1]), n: Number(m[2]) } : null);
   if (yuz) fs.copyFileSync(yuz, path.join(ara, 'yuz.mp4'));
 }
 // "bitir" aşaması: deniz-ara/ (kayıt, ses, yüz) → birleştir ve panele yükle
@@ -1066,7 +1106,8 @@ async function denizBitirAsamasi() {
     const js = fs.readdirSync(ara).filter(f => /^parca-\d+\.json$/.test(f));
     if (!js.length) throw new Error('Yüz videosu yok');
     const img = path.join(OUT, 'deniz-yerel.png');
-    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', path.join(ara, d.ref), '-vf', 'scale=720:-2', img]);
+    const taban = fs.existsSync(path.join(ara, 'sahne.png')) ? path.join(ara, 'sahne.png') : path.join(ara, d.ref);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', taban, '-vf', 'scale=720:-2', img]);
     const kumeler = js.map(f => ({ clip: path.join(ara, f.replace('.json', '.mp4')), dilim: JSON.parse(fs.readFileSync(path.join(ara, f), 'utf8')).dilim }));
     const eksik = kumeler.filter(k => k.dilim.length && !fs.existsSync(k.clip));
     if (eksik.length) throw new Error('Eksik yüz parçası: ' + eksik.map(k => path.basename(k.clip)).join(', '));

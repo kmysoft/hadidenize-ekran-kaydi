@@ -164,8 +164,9 @@ jobs:
           # python yorumlayıcısı (uv) da önbelleğe girer; yoksa ortamdaki bağlantı kırılır
           path: |
             ~/.cache/hd-sadtalker
+            ~/.cache/hd-rembg
             ~/.local/share/uv/python
-          key: sadtalker-v2-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh') }}
+          key: sadtalker-v3-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh', 'deniz/arka.py') }}
       - name: Deniz'in yüzü (SadTalker)
         run: node kaydet.mjs
         env:
@@ -178,6 +179,7 @@ jobs:
           path: |
             out/deniz-ara/parca-*.mp4
             out/deniz-ara/parca-*.json
+            out/deniz-ara/sahne.png
           retention-days: 1
           overwrite: true
 
