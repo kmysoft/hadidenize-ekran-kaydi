@@ -615,6 +615,13 @@ async function uret(sc) {
  * Gizli değer: FAL_KEY (GitHub → Settings → Secrets and variables → Actions). */
 const DZ = { W: 1080, H: 1920, YUZ_H: 880, SX: 280, SY: 956, SW: 520, SH: 924, ETIKET_X: 30, ETIKET_Y: 796 };
 const dzAsset = f => new URL('./deniz/' + f, import.meta.url).pathname;
+// marka (anlatıcı): hadidenize'de Deniz, otokiyas'ta Kaan. Panel senaryoda "marka" gönderir: zemin/vurgu/yazı renkleri ve yapay zekâ etiketi görseli (deniz/ klasöründen)
+const DZR = { zemin: '0x06344D', vurgu: '0xFF9F1C', yazi: '0x06344D', etiket: 'etiket.png' };
+function dzMarka(sc) {
+  const m = (sc && sc.marka) || {}, renk = v => /^0x[0-9A-Fa-f]{6}$/.test(String(v || '')) ? String(v) : null;
+  DZR.zemin = renk(m.zemin) || '0x06344D'; DZR.vurgu = renk(m.vurgu) || '0xFF9F1C'; DZR.yazi = renk(m.yazi) || '0x06344D';
+  DZR.etiket = /^etiket[-a-z0-9]*\.png$/.test(String(m.etiket || '')) && fs.existsSync(dzAsset(m.etiket)) ? m.etiket : 'etiket.png';
+}
 
 /** Seslerden tek ses izi (video zaman çizelgesine yerleşik; sığmayan cümle en çok %35 hızlanır) */
 /** Deniz'in sesi: tüm cümleler AYNI hızda (tek tek hızlandırma yok). Cümle sığmazsa sonrakiler kayar;
@@ -860,8 +867,8 @@ function ugcKartlar(yuz, dur, kartlar) {
     const en = `between(t,${t0.toFixed(2)},${t1.toFixed(2)})`;
     f.push(`drawbox=x=${x + 6}:y=${y + 8}:w=${w}:h=${h}:color=black@0.25:t=fill:enable='${en}'`,
       `drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=white@0.96:t=fill:enable='${en}'`,
-      `drawbox=x=${x}:y=${y}:w=10:h=${h}:color=0xFF9F1C:t=fill:enable='${en}'`,
-      `drawtext=fontfile=${F7}:textfile=${yaz('d' + i, k.deger)}:expansion=none:fontsize=${vs}:fontcolor=0x06344D:x=${x + px}:y=${y + py - 6}:enable='${en}'`);
+      `drawbox=x=${x}:y=${y}:w=10:h=${h}:color=${DZR.vurgu}:t=fill:enable='${en}'`,
+      `drawtext=fontfile=${F7}:textfile=${yaz('d' + i, k.deger)}:expansion=none:fontsize=${vs}:fontcolor=${DZR.yazi}:x=${x + px}:y=${y + py - 6}:enable='${en}'`);
     if (k.etiket) f.push(`drawtext=fontfile=${F5}:textfile=${yaz('e' + i, k.etiket)}:expansion=none:fontsize=${es}:fontcolor=0x3C4B55:x=${x + px}:y=${y + py + vs + 4}:enable='${en}'`);
   });
   f.push('format=yuv420p');
@@ -909,7 +916,7 @@ function panoCiz(yuz, dur, kartlar, baslik, alt) {
 
 function denizBirlestir(ekran, yuz, ses, dur, out, el) {
   const D = dur.toFixed(2);
-  const args = ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x06344D:s=${DZ.W}x${DZ.H}:r=30:d=${D}`, '-i', yuz, '-i', ekran, '-i', ses, '-i', dzAsset('etiket.png')];
+  const args = ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=${DZR.zemin}:s=${DZ.W}x${DZ.H}:r=30:d=${D}`, '-i', yuz, '-i', ekran, '-i', ses, '-i', dzAsset(DZR.etiket)];
   const fc = [
     // Deniz: üst alanı doldur (portre görselde yüz üst-ortada)
     `[1:v]fps=30,scale=${DZ.W}:${DZ.YUZ_H}:force_original_aspect_ratio=increase,crop=${DZ.W}:${DZ.YUZ_H}:(iw-${DZ.W})/2:(ih-${DZ.YUZ_H})*0.22,tpad=stop_mode=clone:stop_duration=60[yz]`,
@@ -1045,6 +1052,7 @@ async function denizUret1(sc) {
 
 /** Birleştir, kapak çıkar, panele yükle */
 async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, pano) {
+  dzMarka(sc);
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   if (pano) {
     const kartlar = parts.filter(p => p.pano && p.pano.deger).map(p => ({ t: p.t, deger: String(p.pano.deger).slice(0, 18), etiket: String(p.pano.etiket || '').slice(0, 34) }));

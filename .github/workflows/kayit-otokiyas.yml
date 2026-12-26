@@ -1,6 +1,7 @@
 # otokiyas.tr — panelden (admin.otokiyas.tr) başlatılan ekran kayıtları ve arka planda Reels üretimi.
 # Zamanlanmış çalışma yok: sabah hazırlığını panelin cron'u başlatır. Elle: Actions → "Ekran kaydı (otokiyas)" → Run workflow.
 # GitHub makinesi siteye ulaşamazsa kayıt evdeki bilgisayarda (self-hosted runner, etiket: ev) tekrar denenir.
+# "Kaan anlatıyor" videolarında yüz (SadTalker) 4 ücretsiz GitHub sunucusunda üretilir, bitir işi birleştirip panele yükler (hadidenize'deki Deniz ile aynı yol).
 name: Ekran kaydı (otokiyas)
 on:
   workflow_dispatch:
@@ -21,6 +22,7 @@ jobs:
     if: ${{ !inputs.sadece_ev }}
     outputs:
       tamam: ${{ steps.son.outputs.tamam }}
+      deniz: ${{ steps.kaydet.outputs.deniz }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -51,6 +53,7 @@ jobs:
             echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"; echo "Ara sertifika eklendi: $aia"
           else echo "Ara sertifika alınamadı (sunucuya ulaşılamadı ya da gerek yok)"; fi
       - name: Kaydet ve yükle
+        id: kaydet
         run: node kaydet.mjs
         env:
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
@@ -61,11 +64,19 @@ jobs:
       - id: son
         run: echo "tamam=1" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1'
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ekran-kaydi
-          path: out/*.mp4
-          retention-days: 1
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
 
   # Yedek yol: evdeki bilgisayar (self-hosted runner, etiket "ev"). Türkiye IP'siyle bağlandığı için
   # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
@@ -74,6 +85,8 @@ jobs:
     if: ${{ !cancelled() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
     timeout-minutes: 60
+    outputs:
+      deniz: ${{ steps.kaydet.outputs.deniz }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -87,6 +100,7 @@ jobs:
           command -v ffmpeg >/dev/null || { echo "::error::Ev bilgisayarında ffmpeg yok: sudo apt install -y ffmpeg fonts-noto-color-emoji"; exit 1; }
           if command -v google-chrome >/dev/null; then echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"; else npx playwright install chromium; fi
       - name: Kaydet ve yükle (evden)
+        id: kaydet
         run: node kaydet.mjs
         env:
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
@@ -94,3 +108,186 @@ jobs:
           HD_SITE: https://otokiyas.tr
           ISTEK: ${{ inputs.istek }}
           SURE: 48
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-kaydi-ev
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
+      # evdeki bağlantıdan GitHub'a yükleme zaman zaman zaman aşımına uğruyor: 3 kez dene
+      - id: ara1
+        uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1'
+        continue-on-error: true
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+      - if: steps.kaydet.outputs.deniz == '1' && steps.ara1.outcome == 'failure'
+        run: sleep 60
+      - id: ara2
+        uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1' && steps.ara1.outcome == 'failure'
+        continue-on-error: true
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+          overwrite: true
+      - if: steps.kaydet.outputs.deniz == '1' && steps.ara2.outcome == 'failure'
+        run: sleep 120
+      - uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1' && steps.ara2.outcome == 'failure'
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+          overwrite: true
+
+  # "Kaan anlatıyor" ücretsiz dudak senkronu: SadTalker GitHub'ın kendi sunucusunda (depo herkese açık → ücretsiz).
+  # Siteye bağlanmaz; yalnızca kayıt işinin bıraktığı ses ve fotoğrafla Kaan'ın konuşan yüzünü üretir.
+  yuz:
+    needs: [kayit, ev]
+    if: ${{ !cancelled() && (needs.kayit.outputs.deniz == '1' || needs.ev.outputs.deniz == '1') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    # konuşma parçaları 4 sunucuya bölünür (her biri ücretsiz); hepsi bitince "bitir" birleştirir
+    strategy:
+      fail-fast: true
+      matrix:
+        parca: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: deniz-ara
+          path: out/deniz-ara
+      - name: SadTalker önbelleği
+        uses: actions/cache@v4
+        with:
+          # python yorumlayıcısı (uv) da önbelleğe girer; yoksa ortamdaki bağlantı kırılır
+          path: |
+            ~/.cache/hd-sadtalker
+            ~/.cache/hd-rembg
+            ~/.local/share/uv/python
+          key: sadtalker-v3-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh', 'deniz/arka.py') }}
+      - name: Konuşan yüz (SadTalker)
+        run: node kaydet.mjs
+        env:
+          DENIZ_ASAMA: yuz
+          DENIZ_PARCA: ${{ matrix.parca }}/4
+          DENIZ_YEREL_DK: 320
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deniz-yuz-${{ matrix.parca }}
+          path: |
+            out/deniz-ara/parca-*.mp4
+            out/deniz-ara/parca-*.json
+            out/deniz-ara/sahne.png
+          retention-days: 1
+          overwrite: true
+
+  # Birleştir ve panele yükle: önce GitHub makinesi, siteye ulaşamazsa evdeki bilgisayar
+  bitir:
+    needs: yuz
+    if: ${{ !cancelled() && needs.yuz.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    outputs:
+      tamam: ${{ steps.son.outputs.tamam }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: deniz-ara
+          path: out/deniz-ara
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deniz-yuz-*
+          merge-multiple: true
+          path: out/deniz-ara
+      - name: SSL ara sertifikası
+        env:
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+        run: |
+          host=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#^https?://##; s#/.*##'); [ -n "$host" ] || host=otokiyas.tr
+          leaf=$(timeout 25 openssl s_client -connect "$host:443" -servername "$host" </dev/null 2>/dev/null | openssl x509 2>/dev/null) || true
+          aia=$(printf '%s\n' "$leaf" | openssl x509 -noout -ext authorityInfoAccess 2>/dev/null | grep -o 'CA Issuers - URI:[^ ]*' | head -1 | sed 's/.*URI://')
+          if [ -n "$aia" ] && curl -fsS --max-time 20 "$aia" -o /tmp/ara.crt; then
+            openssl x509 -inform DER -in /tmp/ara.crt -out /tmp/ara.pem 2>/dev/null || cp /tmp/ara.crt /tmp/ara.pem
+            echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"
+          fi
+      - name: Birleştir ve yükle
+        run: node kaydet.mjs
+        env:
+          DENIZ_ASAMA: bitir
+          HD_SITE: https://otokiyas.tr
+          HD_TOKEN: ${{ secrets.OK_TOKEN }}
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+          ISTEK: ${{ inputs.istek }}
+      - id: son
+        run: echo "tamam=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deniz-video
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
+
+  bitir-ev:
+    needs: bitir
+    if: ${{ !cancelled() && needs.bitir.result != 'skipped' && needs.bitir.outputs.tamam != '1' }}
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: deniz-ara
+          path: out/deniz-ara
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deniz-yuz-*
+          merge-multiple: true
+          path: out/deniz-ara
+      - name: Birleştir ve yükle (evden)
+        run: node kaydet.mjs
+        env:
+          DENIZ_ASAMA: bitir
+          HD_SITE: https://otokiyas.tr
+          HD_TOKEN: ${{ secrets.OK_TOKEN }}
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+          ISTEK: ${{ inputs.istek }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deniz-video-ev
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
