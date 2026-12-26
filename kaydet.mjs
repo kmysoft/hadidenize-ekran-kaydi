@@ -852,7 +852,9 @@ async function getir(url, init) {
 async function denizUret1(sc) {
   if (!TEST && (!ADMIN || !TOKEN)) throw new Error('HD_ADMIN/HD_TOKEN yok');
   // FAL_KEY yoksa (ya da DENIZ_MODEL=yerel) ücretsiz SadTalker yolu: yavaş olduğu için yalnızca evdeki bilgisayarda çalışır
-  const yerel = !TEST && (process.env.DENIZ_MODEL === 'yerel' || !(process.env.FAL_KEY || '').trim());
+  // evdeki bilgisayar (i7 Q720, AVX yok, WSL'de 3,8 GB) bu iş için ~20 saat sürüyor: ücretsiz yol yalnızca açıkça istenirse
+  const yerel = !TEST && process.env.DENIZ_MODEL === 'yerel';
+  if (!TEST && !yerel && !(process.env.FAL_KEY || '').trim()) throw new Error('FAL_KEY yok: GitHub → hadidenize-ekran-kaydi → Settings → Secrets and variables → Actions → FAL_KEY');
   if (yerel && process.env.RUNNER_ENVIRONMENT === 'github-hosted') throw new EveBirak('Ücretsiz Deniz videosu evdeki bilgisayarda üretilecek');
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
