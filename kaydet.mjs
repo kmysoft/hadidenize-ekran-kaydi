@@ -750,7 +750,9 @@ async function yerelAvatar(imgFile, voWav, parts, dur, parca) {
   const t0 = Date.now();
   await new Promise((ok, no) => {
     const c = spawn(path.join(kok, 'venv/bin/python'), ['inference.py', '--driven_audio', wav, '--source_image', img, '--result_dir', sonDir, '--result_name', 'konusma.mp4',
-      '--still', '--preprocess', 'full', '--size', '256', '--batch_size', '4', '--cpu', '--profile'], { cwd: st, env: { ...process.env, OMP_NUM_THREADS: cek, MKL_NUM_THREADS: cek } });
+      // baş hafif hareketli (HD_BAS_KAT: modelin hareketinin %40'ı), mimikler biraz belirgin; yüz sahnedeki fotoğrafa geri yapıştırılır
+      '--preprocess', 'extfull', '--expression_scale', '1.3', '--size', '256', '--batch_size', '4', '--cpu', '--profile'],
+      { cwd: st, env: { ...process.env, OMP_NUM_THREADS: cek, MKL_NUM_THREADS: cek, HD_BAS_KAT: process.env.HD_BAS_KAT || '0.4' } });
     let son = '', yuzde = -1;
     const oku = d => { son = (son + d).slice(-4000);
       // yüz üretimi hızını ölç: bu gidişle süre sınırı aşılacaksa saatlerce boşuna çalışma, açık bir hatayla dur
@@ -821,6 +823,44 @@ function ekranYeri(png, w, h) {
 }
 
 /** Son video: üstte Deniz, altta telefonda ekran kaydı, Deniz'in yapay zekâ etiketi, bizim ses izimiz */
+/** Sunum tahtası: yüz videosunu üst alana (1080x880) yerleştirir; sahnedeki yeşil tahtanın (yoksa sol tarafa çizilen tahtanın)
+ *  içine başlık ve Deniz'in söylediği veriler kart kart, konuştuğu anda belirir. Döner: 1080x880 video */
+function panoCiz(yuz, dur, kartlar, baslik, alt) {
+  const W = DZ.W, H = DZ.YUZ_H, out = path.join(OUT, 'yuz-pano.mp4');
+  const yer = `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}:(iw-${W})/2:(ih-${H})*0.22`;
+  // yeşil tahtanın yeri: ilk karede
+  const kare = path.join(OUT, 'pano-kare.png');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', yuz, '-frames:v', '1', '-vf', yer, kare]);
+  let b = ekranYeri(kare, W, H), cizili = false;
+  if (!b || b.w < W * 0.25 || b.h < H * 0.3) { b = { x: Math.round(W * 0.04), y: Math.round(H * 0.09), w: Math.round(W * 0.5), h: Math.round(H * 0.78) }; cizili = true; }
+  log('Sunum tahtası:', cizili ? 'çiziliyor' : 'sahnede bulundu', JSON.stringify(b));
+  const F7 = dzAsset('Manrope-700.ttf'), F5 = dzAsset('Manrope-500.ttf');
+  const yaz = (ad, t) => { const f = path.join(OUT, 'pano-' + ad + '.txt'); fs.writeFileSync(f, t); return f; };
+  const dt = (file, font, size, color, x, y, en) => `drawtext=fontfile=${font}:textfile=${file}:expansion=none:fontsize=${size}:fontcolor=${color}:x=${x}:y=${y}` + (en ? `:enable='${en}'` : '');
+  // tahta sahnede yoksa: Deniz sağa, sol taraf bulanık arka plan, tahta üstüne çizilir
+  const taban = cizili ? `split[a][c];[a]${yer},boxblur=24:2[bg];[c]scale=-2:${H}:flags=lanczos,crop='min(iw,${Math.round(W * 0.56)})':${H}:(iw-ow)/2:0[dz];[bg][dz]overlay=W-w:0` : yer;
+  const f = [taban];
+  if (cizili) f.push(`drawbox=x=${b.x + 8}:y=${b.y + 10}:w=${b.w}:h=${b.h}:color=black@0.35:t=fill`, `drawbox=x=${b.x - 10}:y=${b.y - 10}:w=${b.w + 20}:h=${b.h + 20}:color=0x464E54:t=fill`);
+  f.push(`drawbox=x=${b.x - 3}:y=${b.y - 3}:w=${b.w + 6}:h=${b.h + 6}:color=0xF6F8F7:t=fill`);
+  const p = Math.round(b.w * 0.07), bs = Math.round(b.h * 0.085), as = Math.round(b.h * 0.05);
+  if (baslik) f.push(dt(yaz('baslik', baslik), F7, bs, '0x06344D', b.x + p, b.y + Math.round(b.h * 0.06)));
+  if (alt) f.push(dt(yaz('alt', alt), F5, as, '0x5A6973', b.x + p, b.y + Math.round(b.h * 0.06) + bs + Math.round(bs * 0.25)));
+  const ust = b.y + Math.round(b.h * 0.3), SL = 3, sh = Math.floor((b.y + b.h - Math.round(b.h * 0.05) - ust) / SL), kh = Math.round(sh * 0.86);
+  const vs = Math.round(kh * 0.42), es = Math.round(kh * 0.22);
+  kartlar.forEach((k, i) => {
+    const t0 = k.t.toFixed(2), t1 = (i + 1 < kartlar.length ? kartlar[i + 1].t : dur + 1).toFixed(2), tg = (i + SL < kartlar.length ? kartlar[i + SL].t : dur + 1).toFixed(2);
+    const y = ust + (i % SL) * sh, x = b.x + Math.round(p * 0.6), w = b.w - Math.round(p * 1.2);
+    const parlak = `between(t,${t0},${t1})`, soluk = `between(t,${t1},${tg})`;
+    f.push(`drawbox=x=${x}:y=${y}:w=${w}:h=${kh}:color=0xE2F0F6:t=fill:enable='${parlak}'`, `drawbox=x=${x}:y=${y}:w=${w}:h=${kh}:color=0xEEF1F2:t=fill:enable='${soluk}'`);
+    const vf = yaz('d' + i, k.deger), ef = k.etiket ? yaz('e' + i, k.etiket) : null, tx = x + Math.round(p * 0.6), ty = y + Math.round(kh * 0.1);
+    f.push(dt(vf, F7, vs, '0x06344D', tx, ty, parlak), dt(vf, F7, vs, '0xA3AFB6', tx, ty, soluk));
+    if (ef) f.push(dt(ef, F5, es, '0x3C4B55', tx, ty + vs + Math.round(kh * 0.06), parlak), dt(ef, F5, es, '0xA3AFB6', tx, ty + vs + Math.round(kh * 0.06), soluk));
+  });
+  f.push('format=yuv420p');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', yuz, '-filter_complex', '[0:v]' + f.join(',') + '[o]', '-map', '[o]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', out]);
+  return out;
+}
+
 function denizBirlestir(ekran, yuz, ses, dur, out, el) {
   const D = dur.toFixed(2);
   const args = ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x06344D:s=${DZ.W}x${DZ.H}:r=30:d=${D}`, '-i', yuz, '-i', ekran, '-i', ses, '-i', dzAsset('etiket.png')];
@@ -908,12 +948,15 @@ async function denizUret1(sc) {
     await (async () => { for (let i = 1; ; i++) {   // Gemini ara sıra boş dönüyor: 3 kez dene
       try { return await panelApi('deniz_metin', { id: sc.id, t: sc.t, segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) }); }
       catch (e) { if (i >= 3) throw e; log('Deniz metni üretilemedi, tekrar denenecek:', e.message); await sleep(30000 * i); } } })();
-  M.lines.forEach(l => { if (segs[l.i]) segs[l.i].text = l.text; });
+  M.lines.forEach(l => { if (segs[l.i]) { segs[l.i].text = l.text; segs[l.i].pano = l.pano && l.pano.deger ? l.pano : null; } });
   segs.forEach((x, i) => log(`Bölüm ${i}: ${x.t.toFixed(1)} sn (${x.sure.toFixed(1)}) · ${x.ekranda.slice(0, 90)}`));
   const parts = TEST ? segs.map((x, i) => { const f = path.join(OUT, `t${i}.wav`), d = Math.min(x.sure - 0.4, 2.5);
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=f=${300 + i * 40}:d=${d.toFixed(2)}`, f]); return { file: f, t: x.t + 0.15, dur: d, text: x.text }; })
     : await voices(segs.map(x => ({ t: x.t, text: x.text || '' })));
   if (!parts.length) throw new Error('Deniz metni seslendirilemedi');
+  // her sesin tahtaya yazılacak verisi: ait olduğu bölümden
+  parts.forEach(p => { const sg = [...segs].reverse().find(x => x.t <= p.t + 0.05); p.pano = sg && sg.pano && sg.text === p.text ? sg.pano : null; });
+  const pano = sc.pano === false ? null : { baslik: sc.baslik || '', alt: sc.alt || '' };
   const ses = voTrack(parts, rec.dur, path.join(OUT, 'ses.wav'));
   // sabit referans fotoğraf (her videoda aynı Deniz)
   const ref = path.join(OUT, 'deniz-ref' + (/\.png$/i.test(sc.ref) ? '.png' : '.jpg'));
@@ -936,7 +979,7 @@ async function denizUret1(sc) {
     if (el) fs.copyFileSync(el.file, path.join(ara, 'el.png'));
     // depo herkese açık: ara dosyalara yükleme anahtarı (sc.t) ve istek kodu yazılmaz; "bitir" işi onları panelden yeniden alır
     fs.writeFileSync(path.join(ara, 'durum.json'), JSON.stringify({ sc: { id: sc.id, title: sc.title }, dur: rec.dur,
-      parts: parts.map(p => ({ t: p.t, dur: p.dur, text: p.text })), caption: M.caption || '', ref: 'ref' + path.extname(ref),
+      parts: parts.map(p => ({ t: p.t, dur: p.dur, text: p.text, pano: p.pano || null })), caption: M.caption || '', ref: 'ref' + path.extname(ref), pano,
       el: el ? { yer: el.yer, w: el.w, h: el.h } : null }));
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'deniz=1\n');
     log('Kayıt ve ses hazır; Deniz\'in yüzü GitHub sunucusunda üretilecek (ücretsiz)');
@@ -944,12 +987,13 @@ async function denizUret1(sc) {
   }
   const yuz = TEST ? (execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', ref, '-t', rec.dur.toFixed(2), '-vf', 'scale=720:-2,fps=30,format=yuv420p', path.join(OUT, 'yuz.mp4')]), path.join(OUT, 'yuz.mp4'))
     : yerel ? await yerelAvatar(ref, ses, parts, rec.dur) : await falAvatar(ref, ses, parts, rec.dur);
-  await denizBitir(sc, ekran, yuz, ses, rec.dur, el, parts, M.caption || '', ISTEK);
+  await denizBitir(sc, ekran, yuz, ses, rec.dur, el, parts, M.caption || '', ISTEK, pano);
 }
 
 /** Birleştir, kapak çıkar, panele yükle */
-async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek) {
+async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, pano) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  if (pano) yuz = panoCiz(yuz, dur, parts.filter(p => p.pano && p.pano.deger).map(p => ({ t: p.t, deger: String(p.pano.deger).slice(0, 18), etiket: String(p.pano.etiket || '').slice(0, 34) })), pano.baslik, pano.alt);
   const out = denizBirlestir(ekran, yuz, ses, dur, path.join(OUT, 'deniz.mp4'), el);
   const kapak = path.join(OUT, 'kapak.jpg');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
@@ -1001,7 +1045,7 @@ async function denizBitirAsamasi() {
   const sc = TEST ? d.sc : await scenario();
   if (Number(sc.id) !== Number(d.sc.id)) throw new Error(`İstek başka içeriğe ait (#${sc.id} ≠ #${d.sc.id})`);
   d.sc = sc;
-  try { await denizBitir(sc, path.join(ara, 'ekran.mp4'), path.join(ara, 'yuz.mp4'), path.join(ara, 'ses.wav'), d.dur, el, d.parts, d.caption, ISTEK); }
+  try { await denizBitir(sc, path.join(ara, 'ekran.mp4'), path.join(ara, 'yuz.mp4'), path.join(ara, 'ses.wav'), d.dur, el, d.parts, d.caption, ISTEK, d.pano || null); }
   catch (e) {
     if (!agHatasi(e) && d.sc.t) await fetch(`${ADMIN}/ig/uretim-api.php?id=${d.sc.id}&t=${d.sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
     throw e;

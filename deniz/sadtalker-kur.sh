@@ -8,7 +8,8 @@ COMMIT=ede53c597821f74383b1e5d4d217b1a18d36197d
 mkdir -p "$KOK"; cd "$KOK"
 exec 9>"$KOK/.kilit"; flock 9   # aynı anda iki runner kurmasın
 
-if [ -f "$KOK/.tamam" ]; then echo "$KOK"; exit 0; fi
+YAMA="$(cd "$(dirname "$0")" && pwd)/sadtalker-yama.py"
+if [ -f "$KOK/.tamam" ]; then python3 "$YAMA" "$KOK/SadTalker" >&2; echo "$KOK"; exit 0; fi
 echo "SadTalker kuruluyor: $KOK" >&2
 
 # uv (python ve paket kurucu)
@@ -46,5 +47,6 @@ indir https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.4.p
 indir https://github.com/xinntao/facexlib/releases/download/v0.2.2/parsing_parsenet.pth SadTalker/gfpgan/weights/parsing_parsenet.pth
 
 "$PY" -c "import numpy, torch, cv2, librosa, scipy.ndimage, face_alignment, gfpgan; print('numpy', numpy.__version__); print('torch', torch.__version__, 'çekirdek', torch.get_num_threads())" >&2
+python3 "$YAMA" "$KOK/SadTalker" >&2
 touch "$KOK/.tamam"
 echo "$KOK"
