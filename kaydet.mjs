@@ -851,11 +851,11 @@ async function getir(url, init) {
 }
 async function denizUret1(sc) {
   if (!TEST && (!ADMIN || !TOKEN)) throw new Error('HD_ADMIN/HD_TOKEN yok');
-  // FAL_KEY yoksa (ya da DENIZ_MODEL=yerel) ücretsiz SadTalker yolu: yavaş olduğu için yalnızca evdeki bilgisayarda çalışır
-  // evdeki bilgisayar (i7 Q720, AVX yok, WSL'de 3,8 GB) bu iş için ~20 saat sürüyor: ücretsiz yol yalnızca açıkça istenirse
+  // Dudak senkronu: FAL_KEY varsa Kling (fal.ai); yoksa ücretsiz SadTalker GitHub'ın kendi sunucusunda ("yuz" işi).
+  // Bu makine kaydı ve sesi hazırlayıp deniz-ara/ klasörüne bırakır; yüz videosu gelince "bitir" işi birleştirip yükler.
+  // DENIZ_MODEL=yerel: SadTalker'ı bu makinede çalıştır (evdeki eski işlemcide ~20 saat sürer, önerilmez)
   const yerel = !TEST && process.env.DENIZ_MODEL === 'yerel';
-  if (!TEST && !yerel && !(process.env.FAL_KEY || '').trim()) throw new Error('FAL_KEY yok: GitHub → hadidenize-ekran-kaydi → Settings → Secrets and variables → Actions → FAL_KEY');
-  if (yerel && process.env.RUNNER_ENVIRONMENT === 'github-hosted') throw new EveBirak('Ücretsiz Deniz videosu evdeki bilgisayarda üretilecek');
+  const ghYuz = !TEST && !yerel && !(process.env.FAL_KEY || '').trim();
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
   log('Deniz anlatıyor:', sc.title, '·', sc.path);
@@ -892,12 +892,31 @@ async function denizUret1(sc) {
         if (yer) el = { file: f, yer, w: wh[0], h: wh[1] }; else log('El görselinde ekran bulunamadı; çizilmiş telefon kullanılıyor'); }
     } catch (e) { log('El görseli kullanılamadı:', e.message); }
   }
+  if (ghYuz) {
+    const ara = path.join(OUT, 'deniz-ara'); fs.rmSync(ara, { recursive: true, force: true }); fs.mkdirSync(ara, { recursive: true });
+    fs.copyFileSync(ekran, path.join(ara, 'ekran.mp4')); fs.copyFileSync(ses, path.join(ara, 'ses.wav'));
+    fs.copyFileSync(ref, path.join(ara, 'ref' + path.extname(ref)));
+    if (el) fs.copyFileSync(el.file, path.join(ara, 'el.png'));
+    // depo herkese açık: ara dosyalara yükleme anahtarı (sc.t) ve istek kodu yazılmaz; "bitir" işi onları panelden yeniden alır
+    fs.writeFileSync(path.join(ara, 'durum.json'), JSON.stringify({ sc: { id: sc.id, title: sc.title }, dur: rec.dur,
+      parts: parts.map(p => ({ t: p.t, dur: p.dur, text: p.text })), caption: M.caption || '', ref: 'ref' + path.extname(ref),
+      el: el ? { yer: el.yer, w: el.w, h: el.h } : null }));
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'deniz=1\n');
+    log('Kayıt ve ses hazır; Deniz\'in yüzü GitHub sunucusunda üretilecek (ücretsiz)');
+    return;
+  }
   const yuz = TEST ? (execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', ref, '-t', rec.dur.toFixed(2), '-vf', 'scale=720:-2,fps=30,format=yuv420p', path.join(OUT, 'yuz.mp4')]), path.join(OUT, 'yuz.mp4'))
     : yerel ? await yerelAvatar(ref, ses, parts, rec.dur) : await falAvatar(ref, ses, parts, rec.dur);
-  const out = denizBirlestir(ekran, yuz, ses, rec.dur, path.join(OUT, 'deniz.mp4'), el);
+  await denizBitir(sc, ekran, yuz, ses, rec.dur, el, parts, M.caption || '', ISTEK);
+}
+
+/** Birleştir, kapak çıkar, panele yükle */
+async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek) {
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  const out = denizBirlestir(ekran, yuz, ses, dur, path.join(OUT, 'deniz.mp4'), el);
   const kapak = path.join(OUT, 'kapak.jpg');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
-  fs.writeFileSync(path.join(OUT, 'deniz-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + (M.caption || ''));
+  fs.writeFileSync(path.join(OUT, 'deniz-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + caption);
   log('Video:', out, (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
   if (TEST) { log('DENIZ_TEST: yükleme atlandı'); return; }
   // içeriğe bağla (imza: içerik şu anki hâliyle)
@@ -914,8 +933,36 @@ async function denizUret1(sc) {
       break;
     } catch (e) { if (deneme === 3) throw new Error('Yükleme başarısız: ' + e.message); log('Yükleme hatası, tekrar:', e.message); await sleep(30000); }
   }
-  if (ISTEK) { const f2 = new FormData(); f2.append('istek', ISTEK); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
+  if (istek) { const f2 = new FormData(); f2.append('istek', istek); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
   log('Deniz anlatıyor tamam: içerik #' + sc.id);
+}
+
+// "yuz" aşaması (GitHub sunucusu): deniz-ara/ içindeki ses ve fotoğraftan SadTalker ile yüz videosu → deniz-ara/yuz.mp4
+async function denizYuzAsamasi() {
+  const ara = path.join(OUT, 'deniz-ara'), d = JSON.parse(fs.readFileSync(path.join(ara, 'durum.json'), 'utf8'));
+  log('Deniz yüz videosu üretiliyor:', d.sc.title, '·', d.dur.toFixed(1), 'sn');
+  const yuz = await yerelAvatar(path.join(ara, d.ref), path.join(ara, 'ses.wav'), d.parts, d.dur);
+  fs.copyFileSync(yuz, path.join(ara, 'yuz.mp4'));
+}
+// "bitir" aşaması: deniz-ara/ (kayıt, ses, yüz) → birleştir ve panele yükle
+async function denizBitirAsamasi() {
+  const ara = path.join(OUT, 'deniz-ara'), d = JSON.parse(fs.readFileSync(path.join(ara, 'durum.json'), 'utf8'));
+  if (!fs.existsSync(path.join(ara, 'yuz.mp4'))) throw new Error('Yüz videosu yok');
+  const el = d.el && fs.existsSync(path.join(ara, 'el.png')) ? { file: path.join(ara, 'el.png'), ...d.el } : null;
+  if (!ISTEK) throw new Error('İstek kodu yok (ISTEK)');
+  const sc = await scenario();
+  if (Number(sc.id) !== Number(d.sc.id)) throw new Error(`İstek başka içeriğe ait (#${sc.id} ≠ #${d.sc.id})`);
+  d.sc = sc;
+  try { await denizBitir(sc, path.join(ara, 'ekran.mp4'), path.join(ara, 'yuz.mp4'), path.join(ara, 'ses.wav'), d.dur, el, d.parts, d.caption, ISTEK); }
+  catch (e) {
+    if (!agHatasi(e) && d.sc.t) await fetch(`${ADMIN}/ig/uretim-api.php?id=${d.sc.id}&t=${d.sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    throw e;
+  }
+}
+if (process.env.DENIZ_ASAMA === 'yuz') { await denizYuzAsamasi(); process.exit(0); }
+if (process.env.DENIZ_ASAMA === 'bitir') {
+  try { await denizBitirAsamasi(); process.exit(0); }
+  catch (e) { console.error(`::error::${e.message}`); process.exit(1); }
 }
 
 // yerel deneme: YEREL_DENE=ayar.json ({img, wav, parts, dur}) → yalnızca ücretsiz yüz videosu

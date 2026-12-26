@@ -28,6 +28,7 @@ jobs:
     if: ${{ !inputs.sadece_ev }}
     outputs:
       tamam: ${{ steps.son.outputs.tamam }}
+      deniz: ${{ steps.kaydet.outputs.deniz }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -58,6 +59,7 @@ jobs:
             echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"; echo "Ara sertifika eklendi: $aia"
           else echo "Ara sertifika alınamadı (sunucuya ulaşılamadı ya da gerek yok)"; fi
       - name: Kaydet ve yükle
+        id: kaydet
         run: node kaydet.mjs
         env:
           HD_TOKEN: ${{ secrets.HD_TOKEN }}
@@ -69,6 +71,12 @@ jobs:
           FAL_KEY: ${{ secrets.FAL_KEY }}
       - id: son
         run: echo "tamam=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1'
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -84,8 +92,9 @@ jobs:
     needs: kayit
     if: ${{ !cancelled() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
-    # ücretsiz Deniz videosu (SadTalker, yalnızca işlemci) uzun sürebilir; ilk seferde kurulum da yapılır
-    timeout-minutes: 360
+    timeout-minutes: 60
+    outputs:
+      deniz: ${{ steps.kaydet.outputs.deniz }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -99,6 +108,7 @@ jobs:
           command -v ffmpeg >/dev/null || { echo "::error::Ev bilgisayarında ffmpeg yok: sudo apt install -y ffmpeg fonts-noto-color-emoji"; exit 1; }
           if command -v google-chrome >/dev/null; then echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"; else npx playwright install chromium; fi
       - name: Kaydet ve yükle (evden)
+        id: kaydet
         run: node kaydet.mjs
         env:
           HD_TOKEN: ${{ secrets.HD_TOKEN }}
@@ -112,6 +122,124 @@ jobs:
         if: always()
         with:
           name: ekran-kaydi-ev
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: steps.kaydet.outputs.deniz == '1'
+        with:
+          name: deniz-ara
+          path: out/deniz-ara/
+          retention-days: 1
+
+  # "Deniz anlatıyor" ücretsiz dudak senkronu: SadTalker GitHub'ın kendi sunucusunda (depo herkese açık → ücretsiz).
+  # Siteye bağlanmaz; yalnızca kayıt işinin bıraktığı ses ve fotoğrafla Deniz'in konuşan yüzünü üretir.
+  yuz:
+    needs: [kayit, ev]
+    if: ${{ !cancelled() && (needs.kayit.outputs.deniz == '1' || needs.ev.outputs.deniz == '1') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: deniz-ara
+          path: out/deniz-ara
+      - name: SadTalker önbelleği
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hd-sadtalker
+          key: sadtalker-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh') }}
+      - name: Deniz'in yüzü (SadTalker)
+        run: node kaydet.mjs
+        env:
+          DENIZ_ASAMA: yuz
+          DENIZ_YEREL_DK: 320
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deniz-yuz
+          path: out/deniz-ara/
+          retention-days: 1
+          overwrite: true
+
+  # Birleştir ve panele yükle: önce GitHub makinesi, siteye ulaşamazsa evdeki bilgisayar
+  bitir:
+    needs: yuz
+    if: ${{ !cancelled() && needs.yuz.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    outputs:
+      tamam: ${{ steps.son.outputs.tamam }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: deniz-yuz
+          path: out/deniz-ara
+      - name: SSL ara sertifikası
+        env:
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+        run: |
+          host=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#^https?://##; s#/.*##'); [ -n "$host" ] || host=www.hadidenize.com
+          leaf=$(timeout 25 openssl s_client -connect "$host:443" -servername "$host" </dev/null 2>/dev/null | openssl x509 2>/dev/null) || true
+          aia=$(printf '%s\n' "$leaf" | openssl x509 -noout -ext authorityInfoAccess 2>/dev/null | grep -o 'CA Issuers - URI:[^ ]*' | head -1 | sed 's/.*URI://')
+          if [ -n "$aia" ] && curl -fsS --max-time 20 "$aia" -o /tmp/ara.crt; then
+            openssl x509 -inform DER -in /tmp/ara.crt -out /tmp/ara.pem 2>/dev/null || cp /tmp/ara.crt /tmp/ara.pem
+            echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"
+          fi
+      - name: Birleştir ve yükle
+        run: node kaydet.mjs
+        env:
+          DENIZ_ASAMA: bitir
+          HD_TOKEN: ${{ secrets.HD_TOKEN }}
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+          ISTEK: ${{ inputs.istek }}
+      - id: son
+        run: echo "tamam=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deniz-video
+          path: |
+            out/*.mp4
+            out/*.txt
+          retention-days: 3
+
+  bitir-ev:
+    needs: bitir
+    if: ${{ !cancelled() && needs.bitir.result != 'skipped' && needs.bitir.outputs.tamam != '1' }}
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: deniz-yuz
+          path: out/deniz-ara
+      - name: Birleştir ve yükle (evden)
+        run: node kaydet.mjs
+        env:
+          DENIZ_ASAMA: bitir
+          HD_TOKEN: ${{ secrets.HD_TOKEN }}
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+          ISTEK: ${{ inputs.istek }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deniz-video-ev
           path: |
             out/*.mp4
             out/*.txt
