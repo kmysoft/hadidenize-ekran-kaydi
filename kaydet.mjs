@@ -436,7 +436,7 @@ async function voices(segs) {
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i], text = String(seg.text || '').trim();
     if (!text) continue;
-    const T = await panelApi('tts', { text });
+    const T = await panelApi('tts', DZR.ses ? { text, ses: DZR.ses } : { text });
     const r = await fetch(`${ADMIN}/${T.url}`);
     if (!r.ok) throw new Error('Ses indirilemedi: HTTP ' + r.status);
     const f = path.join(OUT, 'ses', `s${i}.wav`);
@@ -616,10 +616,11 @@ async function uret(sc) {
 const DZ = { W: 1080, H: 1920, YUZ_H: 880, SX: 280, SY: 956, SW: 520, SH: 924, ETIKET_X: 30, ETIKET_Y: 796 };
 const dzAsset = f => new URL('./deniz/' + f, import.meta.url).pathname;
 // marka (anlatıcı): hadidenize'de Deniz, otokiyas'ta Kaan. Panel senaryoda "marka" gönderir: zemin/vurgu/yazı renkleri ve yapay zekâ etiketi görseli (deniz/ klasöründen)
-const DZR = { zemin: '0x06344D', vurgu: '0xFF9F1C', yazi: '0x06344D', etiket: 'etiket.png' };
+const DZR = { zemin: '0x06344D', vurgu: '0xFF9F1C', yazi: '0x06344D', etiket: 'etiket.png', ses: '' };
 function dzMarka(sc) {
   const m = (sc && sc.marka) || {}, renk = v => /^0x[0-9A-Fa-f]{6}$/.test(String(v || '')) ? String(v) : null;
   DZR.zemin = renk(m.zemin) || '0x06344D'; DZR.vurgu = renk(m.vurgu) || '0xFF9F1C'; DZR.yazi = renk(m.yazi) || '0x06344D';
+  DZR.ses = /^[A-Z][a-z]{2,15}$/.test(String(m.ses || '')) ? m.ses : '';   // anlatıcının sesi (Gemini TTS ses adı); boşsa paneldeki varsayılan
   DZR.etiket = /^etiket[-a-z0-9]*\.png$/.test(String(m.etiket || '')) && fs.existsSync(dzAsset(m.etiket)) ? m.etiket : 'etiket.png';
 }
 
@@ -985,6 +986,7 @@ async function denizUret1(sc) {
   const yerel = !TEST && process.env.DENIZ_MODEL === 'yerel';
   const ghYuz = !TEST && !yerel && !(process.env.FAL_KEY || '').trim();
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  dzMarka(sc);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
   log('Deniz anlatıyor:', sc.title, '·', sc.path);
   if (sc.ref_not) log('Not:', sc.ref_not);
