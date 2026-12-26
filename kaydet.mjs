@@ -827,6 +827,22 @@ async function denizUret(sc) {
 // yerel deneme: DENIZ_TEST=1 → panel, seslendirme ve fal yerine sahte veriler (yalnızca kayıt ve birleştirme denenir)
 const TEST = process.env.DENIZ_TEST === '1';
 // sunucu evdeki bağlantıdan zaman zaman geç yanıt veriyor: ağ hatasında 4 kez dene
+// panelden dosya indir: gövde okuması dahil tekrar dener; değişmeyen görseller (Deniz fotoğrafı, el) bu makinede saklanır
+async function indirDosya(url, file) {
+  const dir = path.join(os.homedir(), '.cache', 'hd-deniz'); fs.mkdirSync(dir, { recursive: true });
+  const c = path.join(dir, url.replace(/^https?:\/\//, '').replace(/[^a-z0-9.]+/gi, '_').slice(-150));
+  if (fs.existsSync(c) && Date.now() - fs.statSync(c).mtimeMs < 7 * 864e5) { fs.copyFileSync(c, file); return true; }
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(300000) });
+      if (!r.ok) { if (fs.existsSync(c)) { fs.copyFileSync(c, file); return true; } return false; }
+      fs.writeFileSync(file, Buffer.from(await r.arrayBuffer())); fs.copyFileSync(file, c); return true;
+    } catch (e) {
+      if (fs.existsSync(c)) { log('İndirilemedi, saklanan kopya kullanılıyor:', e.message); fs.copyFileSync(c, file); return true; }
+      if (i >= 4 || !agHatasi(e)) throw e; log('İndirme hatası, tekrar denenecek:', e.message); await sleep(20000 * i);
+    }
+  }
+}
 async function getir(url, init) {
   for (let i = 1; ; i++) {
     try { return await fetch(url, { signal: AbortSignal.timeout(120000), ...(init || {}) }); }
@@ -863,12 +879,12 @@ async function denizUret1(sc) {
   // sabit referans fotoğraf (her videoda aynı Deniz)
   const ref = path.join(OUT, 'deniz-ref' + (/\.png$/i.test(sc.ref) ? '.png' : '.jpg'));
   if (TEST) fs.copyFileSync(sc.ref, ref);
-  else { const r = await getir(`${ADMIN}/${sc.ref}`); if (!r.ok) throw new Error('Deniz fotoğrafı indirilemedi: HTTP ' + r.status); fs.writeFileSync(ref, Buffer.from(await r.arrayBuffer())); }
+  else if (!await indirDosya(`${ADMIN}/${sc.ref}`, ref)) throw new Error('Deniz fotoğrafı indirilemedi');
   let el = null;
   if (sc.el) {
     try {
-      const f = path.join(OUT, 'telefon-el.png'), r = TEST ? { ok: true, arrayBuffer: async () => fs.readFileSync(sc.el) } : await getir(`${ADMIN}/${sc.el}`);
-      if (r.ok) { fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+      const f = path.join(OUT, 'telefon-el.png');
+      if (TEST ? (fs.copyFileSync(sc.el, f), true) : await indirDosya(`${ADMIN}/${sc.el}`, f)) {
         const wh = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f])).trim().split(',').map(Number);
         const yer = ekranYeri(f, wh[0], wh[1]);
         if (yer) el = { file: f, yer, w: wh[0], h: wh[1] }; else log('El görselinde ekran bulunamadı; çizilmiş telefon kullanılıyor'); }
