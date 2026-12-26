@@ -728,17 +728,27 @@ async function yerelAvatar(imgFile, voWav, parts, dur) {
   const konusma = dilim.reduce((s, d) => s + d.b - d.a, 0);
   const cek = String(Math.max(1, os.cpus().length));
   log(`SadTalker: ${dilim.length} parça, ${konusma.toFixed(1)} sn konuşma (toplam ${dur.toFixed(1)} sn), ${cek} çekirdek`);
+  try { log('Makine:', String(execFileSync('bash', ['-c', 'echo "$(nproc) çekirdek, yük $(cut -d" " -f1-3 /proc/loadavg)"; free -m | sed -n 2,3p | tr -s " "; grep -m1 "model name" /proc/cpuinfo'])).replace(/\s+/g, ' ').trim()); } catch { /* yoksa geç */ }
+  const LIMIT = Number(process.env.DENIZ_YEREL_DK || 200);
   const t0 = Date.now();
   await new Promise((ok, no) => {
     const c = spawn(path.join(kok, 'venv/bin/python'), ['inference.py', '--driven_audio', wav, '--source_image', img, '--result_dir', sonDir, '--result_name', 'konusma.mp4',
       '--still', '--preprocess', 'full', '--size', '256', '--batch_size', '4', '--cpu', '--profile'], { cwd: st, env: { ...process.env, OMP_NUM_THREADS: cek, MKL_NUM_THREADS: cek } });
     let son = '', yuzde = -1;
     const oku = d => { son = (son + d).slice(-4000);
+      // yüz üretimi hızını ölç: bu gidişle süre sınırı aşılacaksa saatlerce boşuna çalışma, açık bir hatayla dur
+      const fr = String(d).match(/Face Renderer:+\s*\d+%\|[^|]*\|\s*(\d+)\/(\d+)\s*\[(\d+):(\d+)(?::(\d+))?/);
+      if (fr && Number(fr[1]) >= 3 && !c.olcum) {
+        const n = Number(fr[1]), N = Number(fr[2]), sn = fr[5] !== undefined ? Number(fr[3]) * 3600 + Number(fr[4]) * 60 + Number(fr[5]) : Number(fr[3]) * 60 + Number(fr[4]);
+        const kalan = sn / n * (N - n) / 60, gecen = (Date.now() - t0) / 60000;
+        if (n >= 3) { c.olcum = true; log(`SadTalker hızı: ${(sn / n).toFixed(1)} sn/adım, tahmini kalan ${kalan.toFixed(0)} dk`);
+          if (gecen + kalan > LIMIT) { c.kill('SIGKILL'); c.yavas = `Evdeki bilgisayar ücretsiz dudak senkronu için çok yavaş: adım başına ${(sn / n).toFixed(0)} sn, tahmini ${(gecen + kalan).toFixed(0)} dk (sınır ${LIMIT} dk)`; } }
+      }
       const m = String(d).match(/(\d+)%\|/g); if (m) { const y = Number(m[m.length - 1].replace(/\D/g, '')); if (y >= yuzde + 10 || y < yuzde) { yuzde = y; log('SadTalker', y + '%', ((Date.now() - t0) / 60000).toFixed(1) + ' dk'); } }
       String(d).split(/\r|\n/).filter(l => /stage|elapsed|Error|error|named/i.test(l)).forEach(l => log('SadTalker:', l.trim().slice(0, 200))); };
     c.stdout.on('data', oku); c.stderr.on('data', oku);
     c.on('error', no);
-    c.on('close', k => k === 0 ? ok() : no(new Error('SadTalker başarısız (çıkış ' + k + '): ' + son.replace(/\s+/g, ' ').slice(-400))));
+    c.on('close', k => c.yavas ? no(new Error(c.yavas)) : k === 0 ? ok() : no(new Error('SadTalker başarısız (çıkış ' + k + '): ' + son.replace(/\s+/g, ' ').slice(-400))));
   });
   const kv = path.join(sonDir, 'konusma.mp4');
   if (!fs.existsSync(kv)) throw new Error('SadTalker videosu oluşmadı');
