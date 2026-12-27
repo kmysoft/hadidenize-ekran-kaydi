@@ -22,11 +22,22 @@ jobs:
     if: ${{ inputs.yukle_dene }}
     runs-on: [self-hosted, ev]
     timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      # yüklenemeyen gerçek bir Kaan videosu (önceki çalışmanın çıktısı) aynı isteklerle denensin
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: deniz-video-ev
+          run-id: 52152693175
+          github-token: ${{ github.token }}
+          path: dene-art
       - name: Yükleme ölçümü
         run: node yukle-dene.mjs
         env:

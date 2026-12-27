@@ -1,33 +1,45 @@
-// Teşhis: evdeki bilgisayardan otokiyas paneline farklı boyutlarda deneme yüklemesi (kayit-api ?islem=dene; dosya sunucuda saklanmaz).
-// Her boyuttan sonra küçük bir istekle IP engeli olup olmadığına bakılır. Günlüğe yalnızca boyutlar ve sonuçlar yazılır.
+// Teşhis: evdeki bilgisayardan otokiyas paneline deneme yüklemeleri (kayit-api ?islem=dene; dosya sunucuda saklanmaz).
+// 1. aşama: boyut. 2. aşama: aynı boyutta içerik/alan/adres farkları (rastgele veri, ffmpeg videosu, gerçek Kaan videosu).
+// Günlüğe yalnızca boyutlar ve sonuçlar yazılır.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const ADMIN = (process.env.HD_ADMIN || '').replace(/\/+$/, ''), TOKEN = (process.env.HD_TOKEN || '').trim();
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-async function dene(bayt) {
-  const f = new FormData(); f.append('f', new Blob([crypto.randomBytes(bayt)], { type: 'video/mp4' }), 'dene.mp4');
+const MB = 1048576;
+async function istek(url, fd) {
   const t0 = Date.now();
   try {
-    const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=dene`, { method: 'POST', headers: { 'X-Token': TOKEN }, body: f, signal: AbortSignal.timeout(240000) });
-    const txt = await r.text(); let j; try { j = JSON.parse(txt); } catch { j = { ok: false, error: 'HTTP ' + r.status + ' ' + txt.replace(/\s+/g, ' ').slice(0, 80) }; }
-    const sn = ((Date.now() - t0) / 1000).toFixed(1);
-    if (j.ok && j.dosya === bayt) return { ok: true, not: `geçti (${sn} sn)` };
-    return { ok: false, not: j.ok ? `ulaştı ama dosya yok/eksik (dosya ${j.dosya}, hata ${j.hata}, len ${j.len}, ${sn} sn)` : `hata: ${j.error} (${sn} sn)` };
-  } catch (e) { return { ok: false, not: `bağlantı: ${e.cause?.code || e.message} (${((Date.now() - t0) / 1000).toFixed(1)} sn)` }; }
+    const r = await fetch(url, { method: 'POST', headers: { 'X-Token': TOKEN }, body: fd, signal: AbortSignal.timeout(240000) });
+    const txt = await r.text();
+    return `HTTP ${r.status} (${((Date.now() - t0) / 1000).toFixed(1)} sn): ${txt.replace(/\s+/g, ' ').replace(/"t":"[^"]*"/g, '').slice(0, 260)}`;
+  } catch (e) { return `bağlantı: ${e.cause?.code || e.message} (${((Date.now() - t0) / 1000).toFixed(1)} sn)`; }
 }
-const MB = 1048576;
-for (const mb of [0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8, 10]) {
-  const r = await dene(Math.round(mb * MB));
-  log(`${mb} MB: ${r.not}`);
-  if (!r.ok) {
-    for (const bk of [0, 60, 180, 420]) {
-      if (bk) await sleep(bk * 1000);
-      const k = await dene(30000);
-      log(`  ${bk} sn sonra 30 KB: ${k.not}`);
-      if (k.ok) break;
-    }
-    const tekrar = await dene(Math.round(mb * MB));
-    log(`  ${mb} MB tekrar: ${tekrar.not}`);
-  }
-}
+const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
+const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
+
+const rastgele = crypto.randomBytes(6 * MB);
+execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1080x1920:r=30:d=12', '-f', 'lavfi', '-i', 'sine=f=440:d=12', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '4M', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', '/tmp/dene-ff.mp4']);
+const ff = fs.readFileSync('/tmp/dene-ff.mp4');
+const kaanYol = ['dene-art/deniz.mp4', ...(fs.existsSync('dene-art') ? fs.readdirSync('dene-art').map(f => 'dene-art/' + f) : [])].find(f => fs.existsSync(f) && f.endsWith('.mp4'));
+const kaan = kaanYol ? fs.readFileSync(kaanYol) : null;
+execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1', '-i', '/tmp/dene-ff.mp4', '-frames:v', '1', '/tmp/dene-k.jpg']);
+const kapak = fs.readFileSync('/tmp/dene-k.jpg');
+log(`ffmpeg videosu ${(ff.length / MB).toFixed(1)} MB; gerçek Kaan videosu ${kaan ? (kaan.length / MB).toFixed(1) + ' MB' : 'yok'}`);
+
+const testler = [
+  ['1 rastgele 6 MB, alan f → dene', dene, [['f', rastgele, 'dene.mp4', 'video/mp4']]],
+  ['2 ffmpeg videosu, alan f → dene', dene, [['f', ff, 'dene.mp4', 'video/mp4']]],
+  ...(kaan ? [
+    ['3 Kaan videosu, alan f → dene', dene, [['f', kaan, 'dene.mp4', 'video/mp4']]],
+    ['4 Kaan videosu, video+kapak+alanlar → dene', dene, [['video', kaan, 'deniz.mp4', 'video/mp4'], ['kapak', kapak, 'kapak.jpg', 'image/jpeg'], ['ext', 'mp4'], ['audio', '1'], ['sig', 'x']]],
+    ['5 Kaan videosu, video+kapak+alanlar → uret/yukle', uret, [['video', kaan, 'deniz.mp4', 'video/mp4'], ['kapak', kapak, 'kapak.jpg', 'image/jpeg'], ['ext', 'mp4'], ['audio', '1'], ['sig', 'x']]],
+    ['6 Kaan videosunun ilk 1.5 MB\'ı, alan f → dene', dene, [['f', kaan.subarray(0, 1.5 * MB), 'parca.bin', 'application/octet-stream']]],
+    ['7 Kaan videosunun 2. 1.5 MB\'ı, alan f → dene', dene, [['f', kaan.subarray(1.5 * MB, 3 * MB), 'parca.bin', 'application/octet-stream']]],
+  ] : []),
+  ['8 ffmpeg videosu, video+kapak+alanlar → uret/yukle', uret, [['video', ff, 'deniz.mp4', 'video/mp4'], ['kapak', kapak, 'kapak.jpg', 'image/jpeg'], ['ext', 'mp4'], ['audio', '1'], ['sig', 'x']]],
+  ['9 rastgele 6 MB, video+alanlar → uret/yukle', uret, [['video', rastgele, 'deniz.mp4', 'video/mp4'], ['ext', 'mp4'], ['audio', '1'], ['sig', 'x']]],
+  ['10 rastgele 6 MB, alan f → dene (son kontrol)', dene, [['f', rastgele, 'dene.mp4', 'video/mp4']]],
+];
+for (const [ad, url, alanlar] of testler) log(ad + ': ' + await istek(url, fd(alanlar)));
 log('Ölçüm bitti');
