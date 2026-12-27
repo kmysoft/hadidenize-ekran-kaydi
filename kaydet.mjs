@@ -1059,6 +1059,25 @@ async function denizUret1(sc) {
   await denizBitir(sc, ekran, yuz, ses, rec.dur, el, parts, M.caption || '', ISTEK, pano);
 }
 
+/** Dosyaları tarayıcının (Chromium) kendisi gönderir: sunucunun önündeki koruma Node'un isteğini boş geçirdiğinde (Kaan anlatıyor) */
+async function tarayiciYukle(url, alanlar, dosyalar) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox'] });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const u = new URL(url);
+    await page.goto(u.origin + u.pathname + '?islem=yok', { waitUntil: 'load', timeout: 60000 }).catch(() => {});   // aynı kökene geç (CORS yok)
+    const d = dosyalar.map(f => ({ ad: f.ad, isim: f.isim, mime: f.mime, b64: fs.readFileSync(f.file).toString('base64') }));
+    return await page.evaluate(async ({ url, alanlar, d }) => {
+      const fd = new FormData();
+      for (const f of d) { const b = atob(f.b64), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); fd.append(f.ad, new Blob([a], { type: f.mime }), f.isim); }
+      for (const [k, v] of Object.entries(alanlar)) fd.append(k, v);
+      const r = await fetch(url, { method: 'POST', body: fd });
+      const t = await r.text();
+      try { return JSON.parse(t); } catch { return { ok: false, error: 'HTTP ' + r.status + ': ' + t.slice(0, 200) }; }
+    }, { url, alanlar, d });
+  } finally { await browser.close(); }
+}
+
 /** Birleştir, kapak çıkar, panele yükle */
 async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, pano) {
   dzMarka(sc);
@@ -1102,6 +1121,13 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   };
   for (let deneme = 1; ; deneme++) {
     try {
+      if (yol === 'tarayici') {
+        const j = await tarayiciYukle(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=yukle`, { ext: 'mp4', audio: '1', sig },
+          [{ ad: 'video', file: out, mime: 'video/mp4', isim: 'deniz.mp4' }, { ad: 'kapak', file: kapak, mime: 'image/jpeg', isim: 'kapak.jpg' }]);
+        if (j.ok) { log('Video tarayıcı üzerinden yüklendi'); break; }
+        log('Tarayıcıyla yükleme olmadı:', String(j.error).slice(0, 300));
+        yol = 'uretim'; parcali = true; deneme--; continue;
+      }
       let fd;
       if (parcali) {   // çok parçalı form sunucuda çözülemiyorsa: dosyalar ham gövde olarak, alanlar düz form olarak
         for (const [ne, buf] of [['video', vbuf], ['kapak', fs.readFileSync(kapak)]]) {
@@ -1121,7 +1147,7 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
       const j0 = r.clone ? await r.clone().json().catch(() => null) : null;
       if (!parcali && j0 && !j0.ok && /Video yüklenemedi/.test(String(j0.error || ''))) {
         log('Video ulaşmadı (' + yol + '):', String(j0.error).slice(0, 300));
-        parcali = true; log('Dosyalar ham gövde olarak gönderilecek');
+        yol = 'tarayici'; log('Tarayıcı (Chromium) üzerinden yüklenecek');
         deneme--; continue;
       }
       const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
