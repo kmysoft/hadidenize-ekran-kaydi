@@ -40,3 +40,4 @@ bg=Image.new('RGBA',(W,H),(6,52,77,255)); scr=Image.new('RGBA',(SW,SH),(240,248,
 bg=Image.alpha_composite(Image.alpha_composite(bg,sh),Image.new('RGBA',(W,H))); bg.paste(scr,(SX,SY),Image.open('ekran-maske.png')); bg=Image.alpha_composite(bg,out); bg.paste(Image.new('RGBA',(W,880),(120,150,170,255)),(0,0)); bg.alpha_composite(lab,(30,796))
 bg.convert('RGB').resize((540,960)).save('/tmp/onizleme.jpg')
 print(pw,ph)
+# 5) UGC canlandırma etiketi (etiket-ugc.png): "Canlandırma · yapay zekâ ile oluşturuldu" — aynı biçim, t1/t2 değişir
