@@ -13,13 +13,31 @@ on:
         description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
         type: boolean
         default: false
+      yukle_dene:
+        description: 'Kayıt yapma: evdeki bilgisayardan panele farklı boyutlarda deneme yüklemesi (teşhis)'
+        type: boolean
+        default: false
 jobs:
+  dene:
+    if: ${{ inputs.yukle_dene }}
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Yükleme ölçümü
+        run: node yukle-dene.mjs
+        env:
+          HD_TOKEN: ${{ secrets.OK_TOKEN }}
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
   kayit:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # GitHub makinesi siteye ulaşamazsa iş burada bitmez: aşağıdaki "ev" işi evdeki bilgisayarda tekrar dener
     continue-on-error: true
-    if: ${{ !inputs.sadece_ev }}
+    if: ${{ !inputs.sadece_ev && !inputs.yukle_dene }}
     outputs:
       tamam: ${{ steps.son.outputs.tamam }}
       deniz: ${{ steps.kaydet.outputs.deniz }}
@@ -83,7 +101,7 @@ jobs:
   # sunucu yurt dışına kapalıyken de çalışır. Bilgisayar kapalıysa iş, açılana kadar sırada bekler (en çok 24 saat).
   ev:
     needs: kayit
-    if: ${{ !cancelled() && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
+    if: ${{ !cancelled() && !inputs.yukle_dene && (inputs.sadece_ev || needs.kayit.outputs.tamam != '1') }}
     runs-on: [self-hosted, ev]
     timeout-minutes: 60
     outputs:

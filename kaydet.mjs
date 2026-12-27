@@ -949,7 +949,7 @@ function denizBirlestir(ekran, yuz, ses, dur, out, el) {
 /** Küçük parçalarla yükleme (otokiyas): her parça doğrulanır (sunucudaki toplam boyut), reddedilirse beklenip tekrar denenir */
 async function parcaliYukle(sc, vbuf, kapak, sig) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
-  const CH = Math.round(Number(process.env.YUKLE_PARCA_MB || 1.5) * 1048576);
+  let CH = Math.round(Number(process.env.YUKLE_PARCA_MB || 1.5) * 1048576);   // tur başarısız olursa yarıya iner
   const bekle = [0, 60, 180, 420, 900];   // engel varsa kalkması için (sn)
   for (let tur = 1; tur <= 3; tur++) {
     let ok = true;
@@ -979,7 +979,7 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
       const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
       if (j.ok) { log('Video panele yüklendi (parçalı)'); return; }
       log('Birleştirme isteği olmadı:', String(j.error).slice(0, 200));
-    }
+    } else { CH = Math.max(262144, Math.floor(CH / 2)); log('Parça boyutu küçültüldü:', Math.round(CH / 1024), 'KB'); }
     await sleep(300000);
   }
   throw new Error('Parçalı yükleme 3 turda da tamamlanamadı');
