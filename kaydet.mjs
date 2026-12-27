@@ -161,7 +161,7 @@ async function record(sc) {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(path.join(OUT, 'kare'), { recursive: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--hide-scrollbars'] });
-  const kartsiz = sc.tur === 'deniz';   // "Deniz anlatıyor": telefon ekranında giriş/kapanış kartı olmaz, Deniz anlatır
+  const kartsiz = sc.tur === 'deniz' || sc.tur === 'ege';   // "Deniz anlatıyor": telefon ekranında giriş/kapanış kartı olmaz, Deniz anlatır
   const ctx = await browser.newContext({
     viewport: { width: W, height: H }, deviceScaleFactor: DSF, isMobile: true, hasTouch: true, locale: 'tr-TR', timezoneId: 'Europe/Istanbul',
     ...(sc.konum ? { geolocation: { latitude: Number(sc.konum.lat), longitude: Number(sc.konum.lng) }, permissions: ['geolocation'] } : {}),
@@ -946,6 +946,188 @@ function denizBirlestir(ekran, yuz, ses, dur, out, el) {
   return out;
 }
 
+/** Hazır videoyu ve kapağını içeriğe yükler (uretim-api; olmazsa kayit-api, tarayıcı, parça parça) */
+async function videoYukle(sc, out, kapak, istek) {
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  // içeriğe bağla (imza: içerik şu anki hâliyle)
+  const sig = (await (await api('imza')).json()).sig || '';
+  const vbuf = fs.readFileSync(out);
+  // yükleme yolu: önce uretim-api; dosya ulaşmazsa X-Token'lı kayit-api (normal videoların yüklendiği yol), o da olmazsa parça parça
+  let yol = 'uretim';
+  const yapi = (alt, init) => yol === 'kayit'
+    ? getir(`${ADMIN}/ig/kayit-api.php?islem=uret&alt=${alt}&id=${sc.id}`, { ...init, headers: { 'X-Token': TOKEN.trim() } })
+    : api(alt, init);
+  let parcali = false;   // sunucunun istek boyutu sınırı (post_max_size) aşılırsa video 3 MB'lık parçalar hâlinde gönderilir
+  let CH = 3 * 1048576;   // sunucunun sınırı bilinmiyor: parça reddedilirse boyut yarıya iner (en az 256 KB) ve baştan başlanır
+  const parcaGonder = async () => {
+    for (;;) {
+      let red = false;
+      for (let n = 0, o = 0; o < vbuf.length; n++, o += CH) {
+        const f = new FormData(); f.append('n', String(n));
+        f.append('parca', new Blob([vbuf.subarray(o, o + CH)], { type: 'application/octet-stream' }), 'parca.bin');
+        const r = await yapi('parca', { method: 'POST', body: f, signal: AbortSignal.timeout(300000) });
+        const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+        if (!j.ok && /alınamadı \(-\)|HTTP 413/.test(String(j.error)) && CH > 262144) { red = true; break; }
+        if (!j.ok) throw new Error('Parça ' + n + ': ' + j.error);
+      }
+      if (!red) break;
+      CH = Math.max(262144, Math.floor(CH / 2)); log('Parça sunucuya sığmadı, küçültülüyor:', Math.round(CH / 1024), 'KB');
+    }
+    log('Video parça parça gönderildi:', Math.ceil(vbuf.length / CH), 'parça ×', Math.round(CH / 1024), 'KB');
+  };
+  for (let deneme = 1; ; deneme++) {
+    try {
+      if (yol === 'tarayici') {
+        const j = await tarayiciYukle(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=yukle`, { ext: 'mp4', audio: '1', sig },
+          [{ ad: 'video', file: out, mime: 'video/mp4', isim: 'deniz.mp4' }, { ad: 'kapak', file: kapak, mime: 'image/jpeg', isim: 'kapak.jpg' }]);
+        if (j.ok) { log('Video tarayıcı üzerinden yüklendi'); break; }
+        log('Tarayıcıyla yükleme olmadı:', String(j.error).slice(0, 300));
+        yol = 'uretim'; parcali = true; deneme--; continue;
+      }
+      let fd;
+      if (parcali) {   // çok parçalı form sunucuda çözülemiyorsa: dosyalar ham gövde olarak, alanlar düz form olarak
+        for (const [ne, buf] of [['video', vbuf], ['kapak', fs.readFileSync(kapak)]]) {
+          const rh = await yapi('ham&ne=' + ne, { method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' }, signal: AbortSignal.timeout(600000) });
+          const jh = await rh.json().catch(() => ({ ok: false, error: 'HTTP ' + rh.status }));
+          if (!jh.ok) throw new Error(ne + ' gönderilemedi: ' + jh.error);
+        }
+        log('Video ve kapak ham olarak gönderildi');
+        fd = new URLSearchParams({ parcali: '1', ext: 'mp4', audio: '1', sig });
+      } else {
+        fd = new FormData();
+        fd.append('video', new Blob([vbuf], { type: 'video/mp4' }), 'deniz.mp4');
+        fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
+        fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
+      }
+      const r = await yapi('yukle', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
+      const j0 = r.clone ? await r.clone().json().catch(() => null) : null;
+      if (!parcali && j0 && !j0.ok && /Video yüklenemedi/.test(String(j0.error || ''))) {
+        log('Video ulaşmadı (' + yol + '):', String(j0.error).slice(0, 300));
+        yol = 'tarayici'; log('Tarayıcı (Chromium) üzerinden yüklenecek');
+        deneme--; continue;
+      }
+      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+      if (!j.ok) throw new Error(j.error);
+      break;
+    } catch (e) { if (deneme === 3) throw new Error('Yükleme başarısız: ' + e.message); log('Yükleme hatası, tekrar:', e.message); await sleep(30000); }
+  }
+  if (istek) { const f2 = new FormData(); f2.append('istek', istek); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
+}
+
+/** fal.ai Kling Avatar: tek ses parçası + sabit fotoğraf → konuşan video (Ege) */
+async function falKlip(imgUrl, wav, ad, prompt) {
+  const MODEL = 'fal-ai/kling-video/ai-avatar/v2/standard';
+  const mp3 = path.join(OUT, ad + '.mp3');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', wav, '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
+  const aud = await falDosya(mp3, 'audio/mpeg');
+  const q = await falJson(`https://queue.fal.run/${MODEL}`, { method: 'POST', body: JSON.stringify({ image_url: imgUrl, audio_url: aud, prompt }) });
+  log('Kling sırada:', ad, q.request_id);
+  const t0 = Date.now();
+  for (;;) {
+    await sleep(10000);
+    const st = await falJson(q.status_url || `https://queue.fal.run/${MODEL}/requests/${q.request_id}/status`);
+    if (st.status === 'COMPLETED') break;
+    if (st.status && !['IN_QUEUE', 'IN_PROGRESS'].includes(st.status)) throw new Error('fal: ' + JSON.stringify(st).slice(0, 300));
+    if (Date.now() - t0 > 30 * 60000) throw new Error('Kling 30 dakikada bitmedi');
+  }
+  const res = await falJson(q.response_url || `https://queue.fal.run/${MODEL}/requests/${q.request_id}`);
+  const u = res.video && res.video.url; if (!u) throw new Error('fal sonucu video içermiyor: ' + JSON.stringify(res).slice(0, 300));
+  const out = path.join(OUT, ad + '.mp4');
+  const r = await fetch(u); if (!r.ok) throw new Error('Kling videosu indirilemedi: HTTP ' + r.status);
+  fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+  log('Kling hazır:', ad, ((Date.now() - t0) / 1000).toFixed(0), 'sn');
+  return out;
+}
+
+/** Ege videosu: arka planda ekran kaydı (bulanık zemin üstünde büyük), kamerada olduğu aralıklarda Ege tam ekran;
+ *  üstte "yapay zekâ gezgini" etiketi, altta altyazı. 1080x1920, 30 kare */
+function egeBirlestir(ekran, klipler, ses, dur, parts, out) {
+  const W = 1080, H = 1920, D = dur.toFixed(2);
+  const F7 = dzAsset('Manrope-700.ttf'), F5 = dzAsset('Manrope-500.ttf');
+  const yaz = (ad, t) => { const f = path.join(OUT, 'ege-' + ad + '.txt'); fs.writeFileSync(f, t); return f; };
+  const args = ['-y', '-v', 'error', '-i', ekran, '-i', ses];
+  klipler.forEach(k => args.push('-i', k.file));
+  const fc = [`[0:v]fps=30,tpad=stop_mode=clone:stop_duration=${D},trim=0:${D},setpts=PTS-STARTPTS,split[e1][e2]`,
+    `[e1]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=28:3,eq=brightness=-0.12[bg]`,
+    `[e2]scale=-2:${Math.round(H * 0.86)}:flags=lanczos[fg]`, `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[b0]`];
+  let son = 'b0';
+  klipler.forEach((k, i) => {
+    fc.push(`[${i + 2}:v]fps=30,scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},setpts=PTS-STARTPTS+${k.a.toFixed(3)}/TB[k${i}]`,
+      `[${son}][k${i}]overlay=0:0:eof_action=pass:enable='between(t,${k.a.toFixed(3)},${k.b.toFixed(3)})'[c${i}]`);
+    son = 'c' + i;
+  });
+  const sw = [];
+  // yapay zekâ etiketi (her zaman)
+  sw.push(`drawbox=x=36:y=72:w=560:h=64:color=black@0.45:t=fill`, `drawbox=x=36:y=72:w=10:h=64:color=0xFF9F1C:t=fill`,
+    `drawtext=fontfile=${F7}:textfile=${yaz('etiket', "Ege · hadidenize'nin yapay zekâ gezgini")}:expansion=none:fontsize=30:fontcolor=white:x=62:y=89`);
+  // altyazı: cümle başına en çok 2 satır, ortalı
+  parts.forEach((p, i) => {
+    const kel = String(p.text).split(/\s+/); const sat = ['']; for (const w of kel) { const l = sat[sat.length - 1]; if ((l + ' ' + w).trim().length > 24 && l) sat.push(w); else sat[sat.length - 1] = (l + ' ' + w).trim(); }
+    const en = `between(t,${p.t.toFixed(2)},${(p.t + p.dur / (p.tempo || 1)).toFixed(2)})`;
+    sat.slice(0, 3).forEach((l, j) => sw.push(`drawtext=fontfile=${F7}:textfile=${yaz(`a${i}-${j}`, l)}:expansion=none:fontsize=58:fontcolor=white:borderw=4:bordercolor=black@0.85:box=1:boxcolor=black@0.35:boxborderw=12:x=(w-text_w)/2:y=${Math.round(H * 0.70) + j * 76}:enable='${en}'`));
+  });
+  fc.push(`[${son}]${sw.join(',')}[v]`);
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '[v]', '-map', '1:a', '-t', D, '-r', '30',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { stdio: 'inherit' });
+  return out;
+}
+
+/** "Ege gezi notu": kayıt → Ege'nin cümleleri (panel) → erkek ses → açılış/kapanışta Kling → birleştir → yükle */
+async function egeUret(sc) {
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  try {
+    if (!ADMIN || !TOKEN) throw new Error('HD_ADMIN/HD_TOKEN yok');
+    if (!(process.env.FAL_KEY || '').trim()) throw new Error('FAL_KEY yok: Ege videosu Kling ile üretilir');
+    DZR.ses = /^[A-Z][a-z]{2,15}$/.test(String(sc.ses || '')) ? sc.ses : '';
+    await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
+    log('Ege gezi notu:', sc.title, '·', sc.path);
+    const rec = await record(sc);
+    const ekran = encode(rec, 'ekran.mp4');
+    fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
+    const segs = [];
+    rec.marks.forEach((m, i) => {
+      const next = i < rec.marks.length - 1 ? rec.marks[i + 1].t : rec.dur;
+      const cur = { t: m.t, ekranda: m.ekranda, sure: next - m.t }, last = segs[segs.length - 1];
+      if (last && last.sure < 2.6) { last.ekranda += ' / ' + cur.ekranda; last.sure += cur.sure; } else segs.push(cur);
+    });
+    const M = await (async () => { for (let i = 1; ; i++) {
+      try { return await panelApi('ege_metin', { id: sc.id, t: sc.t, segments: segs.map(x => ({ ekranda: x.ekranda, sure: x.sure })) }); }
+      catch (e) { if (i >= 3) throw e; log('Ege metni üretilemedi, tekrar:', e.message); await sleep(30000 * i); } } })();
+    M.lines.forEach(l => { if (segs[l.i]) segs[l.i].text = l.text; });
+    const parts = await voices(segs.map(x => ({ t: x.t, text: x.text || '' })));
+    if (parts.length < 2) throw new Error('Ege metni seslendirilemedi');
+    const ses = denizSes(parts, rec.dur, path.join(OUT, 'ses.wav'));
+    const ref = path.join(OUT, 'ege.jpg');
+    if (!await indirDosya(`${ADMIN}/${sc.ref}`, ref)) throw new Error('Ege fotoğrafı indirilemedi');
+    // kamera aralıkları: açılış (ilk iki cümle, en çok ~9 sn) ve kapanış (son cümle) — yalnızca bunlar Kling (ücretli)
+    const sir = [...parts].sort((a, b) => a.t - b.t), uc = p => p.t + p.dur / (p.tempo || 1);
+    let acB = uc(sir[0]); if (sir[1] && uc(sir[1]) <= 9.5) acB = uc(sir[1]);
+    const pen = [{ a: 0, b: Math.min(rec.dur, acB + 0.3) }, { a: Math.max(0, sir[sir.length - 1].t - 0.25), b: rec.dur }];
+    if (pen[1].a <= pen[0].b) pen.splice(1, 1);
+    const img = await falDosya(ref, 'image/jpeg');
+    const prompt = 'A friendly young man talks naturally to his own phone camera in a handheld selfie video by the sea, natural head movement, blinking and small hand gestures, slight handheld camera motion, warm natural daylight.';
+    const klipler = [];
+    for (let i = 0; i < pen.length; i++) {
+      const w = path.join(OUT, `ege-k${i}.wav`);
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', ses, '-ss', pen[i].a.toFixed(2), '-to', pen[i].b.toFixed(2), w]);
+      try { klipler.push({ ...pen[i], file: await falKlip(img, w, `ege-k${i}`, prompt) }); }
+      catch (e) { log('Kling başarısız, bu kısım ekran kaydıyla kalacak:', e.message); }
+    }
+    if (!klipler.length) throw new Error('Kling hiç video üretmedi (fal.ai bakiyesi ya da hata)');
+    log('Kamera süresi (ücretli):', klipler.reduce((t, k) => t + k.b - k.a, 0).toFixed(1), 'sn');
+    const out = egeBirlestir(ekran, klipler, ses, rec.dur, parts, path.join(OUT, 'ege.mp4'));
+    const kapak = path.join(OUT, 'kapak.jpg');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '0.8', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
+    fs.writeFileSync(path.join(OUT, 'ege-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + (M.caption || ''));
+    log('Video:', out, (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
+    await videoYukle(sc, out, kapak, ISTEK);
+    log('Ege gezi notu tamam: içerik #' + sc.id);
+  } catch (e) {
+    if (ADMIN && !(e instanceof EveBirak) && !agHatasi(e)) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    throw e;
+  }
+}
+
 async function denizUret(sc) {
   try { await denizUret1(sc); }
   catch (e) {
@@ -1097,69 +1279,7 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   fs.writeFileSync(path.join(OUT, 'deniz-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + caption);
   log('Video:', out, (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
   if (TEST) { log('DENIZ_TEST: yükleme atlandı'); return; }
-  // içeriğe bağla (imza: içerik şu anki hâliyle)
-  const sig = (await (await api('imza')).json()).sig || '';
-  const vbuf = fs.readFileSync(out);
-  // yükleme yolu: önce uretim-api; dosya ulaşmazsa X-Token'lı kayit-api (normal videoların yüklendiği yol), o da olmazsa parça parça
-  let yol = 'uretim';
-  const yapi = (alt, init) => yol === 'kayit'
-    ? getir(`${ADMIN}/ig/kayit-api.php?islem=uret&alt=${alt}&id=${sc.id}`, { ...init, headers: { 'X-Token': TOKEN.trim() } })
-    : api(alt, init);
-  let parcali = false;   // sunucunun istek boyutu sınırı (post_max_size) aşılırsa video 3 MB'lık parçalar hâlinde gönderilir
-  let CH = 3 * 1048576;   // sunucunun sınırı bilinmiyor: parça reddedilirse boyut yarıya iner (en az 256 KB) ve baştan başlanır
-  const parcaGonder = async () => {
-    for (;;) {
-      let red = false;
-      for (let n = 0, o = 0; o < vbuf.length; n++, o += CH) {
-        const f = new FormData(); f.append('n', String(n));
-        f.append('parca', new Blob([vbuf.subarray(o, o + CH)], { type: 'application/octet-stream' }), 'parca.bin');
-        const r = await yapi('parca', { method: 'POST', body: f, signal: AbortSignal.timeout(300000) });
-        const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-        if (!j.ok && /alınamadı \(-\)|HTTP 413/.test(String(j.error)) && CH > 262144) { red = true; break; }
-        if (!j.ok) throw new Error('Parça ' + n + ': ' + j.error);
-      }
-      if (!red) break;
-      CH = Math.max(262144, Math.floor(CH / 2)); log('Parça sunucuya sığmadı, küçültülüyor:', Math.round(CH / 1024), 'KB');
-    }
-    log('Video parça parça gönderildi:', Math.ceil(vbuf.length / CH), 'parça ×', Math.round(CH / 1024), 'KB');
-  };
-  for (let deneme = 1; ; deneme++) {
-    try {
-      if (yol === 'tarayici') {
-        const j = await tarayiciYukle(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=yukle`, { ext: 'mp4', audio: '1', sig },
-          [{ ad: 'video', file: out, mime: 'video/mp4', isim: 'deniz.mp4' }, { ad: 'kapak', file: kapak, mime: 'image/jpeg', isim: 'kapak.jpg' }]);
-        if (j.ok) { log('Video tarayıcı üzerinden yüklendi'); break; }
-        log('Tarayıcıyla yükleme olmadı:', String(j.error).slice(0, 300));
-        yol = 'uretim'; parcali = true; deneme--; continue;
-      }
-      let fd;
-      if (parcali) {   // çok parçalı form sunucuda çözülemiyorsa: dosyalar ham gövde olarak, alanlar düz form olarak
-        for (const [ne, buf] of [['video', vbuf], ['kapak', fs.readFileSync(kapak)]]) {
-          const rh = await yapi('ham&ne=' + ne, { method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' }, signal: AbortSignal.timeout(600000) });
-          const jh = await rh.json().catch(() => ({ ok: false, error: 'HTTP ' + rh.status }));
-          if (!jh.ok) throw new Error(ne + ' gönderilemedi: ' + jh.error);
-        }
-        log('Video ve kapak ham olarak gönderildi');
-        fd = new URLSearchParams({ parcali: '1', ext: 'mp4', audio: '1', sig });
-      } else {
-        fd = new FormData();
-        fd.append('video', new Blob([vbuf], { type: 'video/mp4' }), 'deniz.mp4');
-        fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
-        fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
-      }
-      const r = await yapi('yukle', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
-      const j0 = r.clone ? await r.clone().json().catch(() => null) : null;
-      if (!parcali && j0 && !j0.ok && /Video yüklenemedi/.test(String(j0.error || ''))) {
-        log('Video ulaşmadı (' + yol + '):', String(j0.error).slice(0, 300));
-        yol = 'tarayici'; log('Tarayıcı (Chromium) üzerinden yüklenecek');
-        deneme--; continue;
-      }
-      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-      if (!j.ok) throw new Error(j.error);
-      break;
-    } catch (e) { if (deneme === 3) throw new Error('Yükleme başarısız: ' + e.message); log('Yükleme hatası, tekrar:', e.message); await sleep(30000); }
-  }
-  if (istek) { const f2 = new FormData(); f2.append('istek', istek); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
+  await videoYukle(sc, out, kapak, istek);
   log('Deniz anlatıyor tamam: içerik #' + sc.id);
 }
 
@@ -1226,6 +1346,7 @@ try {
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
   if (sc0.tur === 'deniz') { await denizUret(sc0); process.exit(0); }
+  if (sc0.tur === 'ege') { await egeUret(sc0); process.exit(0); }
   const sc = sc0;
   if (sc.site && typeof sc.site === 'object') {   // sitenin görünüm profili (panelden)
     P = Object.assign({}, PROFIL, sc.site, { sel: Object.assign({}, sc.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc.site.outro || {}) });
