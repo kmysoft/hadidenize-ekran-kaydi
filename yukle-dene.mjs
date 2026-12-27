@@ -27,7 +27,19 @@ execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1', '-i', '/tmp/dene-ff.mp4
 const kapak = fs.readFileSync('/tmp/dene-k.jpg');
 log(`ffmpeg videosu ${(ff.length / MB).toFixed(1)} MB; gerçek Kaan videosu ${kaan ? (kaan.length / MB).toFixed(1) + ' MB' : 'yok'}`);
 
+const u1 = `${ADMIN}/ig/uretim-api.php?islem=dene`, u2 = `${ADMIN}/ig/uretim-api.php?id=123&t=${'a1b2c3d4'.repeat(8)}&islem=dene`;
+const tam = k => [['video', k, 'deniz.mp4', 'video/mp4'], ['kapak', kapak, 'kapak.jpg', 'image/jpeg'], ['ext', 'mp4'], ['audio', '1'], ['sig', 'x']];
 const testler = [
+  ...(kaan ? [
+    ['A Kaan videosu tam form → kayit-api dene', dene, tam(kaan)],
+    ['B Kaan videosu tam form → uretim-api dene', u1, tam(kaan)],
+    ['C Kaan videosu tam form → uretim-api dene (id+t)', u2, tam(kaan)],
+    ['D Kaan videosunun 1.5 MB parçası → uretim-api dene (id+t)', u2, [['n', '0'], ['parca', kaan.subarray(0, 1.5 * MB), 'parca.bin', 'application/octet-stream']]],
+    ['E küçük 30 KB → uretim-api dene (id+t)', u2, [['f', crypto.randomBytes(30000), 'a.bin', 'application/octet-stream']]],
+  ] : []),
+  ['F ffmpeg videosu tam form → uretim-api dene', u1, tam(ff)],
+];
+const eski = [
   ['1 rastgele 6 MB, alan f → dene', dene, [['f', rastgele, 'dene.mp4', 'video/mp4']]],
   ['2 ffmpeg videosu, alan f → dene', dene, [['f', ff, 'dene.mp4', 'video/mp4']]],
   ...(kaan ? [
