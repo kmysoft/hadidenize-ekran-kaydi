@@ -17,6 +17,16 @@ on:
         description: 'Kayıt yapma: evdeki bilgisayardan panele farklı boyutlarda deneme yüklemesi (teşhis)'
         type: boolean
         default: false
+      kurtar_run:
+        description: 'Yüklenemeyen hazır Kaan/UGC videosunu panele yükle: o çalışmanın numarası (yukle_dene ile)'
+        required: false
+      kurtar_art:
+        description: 'Kurtarılacak videonun bulunduğu çıktı (deniz-video-ev ya da ekran-kaydi-ev)'
+        required: false
+        default: deniz-video-ev
+      kurtar_icerik:
+        description: 'İçerik: kaan ya da ugc (onay örneği) ya da içerik numarası'
+        required: false
 jobs:
   dene:
     if: ${{ inputs.yukle_dene }}
@@ -34,13 +44,23 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: deniz-video-ev
-          run-id: 52152693175
+          name: ${{ inputs.kurtar_art || 'deniz-video-ev' }}
+          run-id: ${{ inputs.kurtar_run || '52152693175' }}
           github-token: ${{ github.token }}
           path: dene-art
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.kurtar_run }}
+        continue-on-error: true
+        with:
+          name: deniz-ara
+          run-id: ${{ inputs.kurtar_run }}
+          github-token: ${{ github.token }}
+          path: dene-ara
       - name: Yükleme ölçümü
         run: node yukle-dene.mjs
         env:
+          KURTAR: ${{ inputs.kurtar_run && '1' || '' }}
+          KURTAR_ICERIK: ${{ inputs.kurtar_icerik }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
   kayit:

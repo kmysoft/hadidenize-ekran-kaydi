@@ -18,6 +18,28 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+// kurtarma: yüklenemeyen hazır videoyu (dene-art) durum.json'daki içeriğe yükle (X-Token'lı kayit-api ?islem=uret yolu)
+if (process.env.KURTAR === '1') {
+  const ki = String(process.env.KURTAR_ICERIK || '').trim();
+  let id = /^\d+$/.test(ki) ? Number(ki) : 0, ad = '';
+  if (!id && (ki === 'kaan' || ki === 'ugc')) id = Number((await (await fetch(`${ADMIN}/ig/kayit-api.php?islem=ornek`, { headers: { 'X-Token': TOKEN } })).json())[ki]) || 0;
+  if (!id && fs.existsSync('dene-ara/durum.json')) { const d = JSON.parse(fs.readFileSync('dene-ara/durum.json', 'utf8')); id = Number(d.sc.id); ad = d.sc.title; }
+  if (!id) { log('Kurtarma: içerik numarası bulunamadı'); process.exit(1); }
+  const vs = fs.readdirSync('dene-art').map(f => 'dene-art/' + f);
+  const vid = vs.find(f => /deniz\.mp4$/.test(f)) || vs.find(f => f.endsWith('.mp4'));
+  log(`Kurtarma: içerik #${id} ${ad}, video ${vid.replace('dene-art/', '')} ${(fs.statSync(vid).size / MB).toFixed(1)} MB`);
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1', '-i', vid, '-frames:v', '1', '-q:v', '3', '/tmp/kurtar-k.jpg']);
+  const ap = alt => `${ADMIN}/ig/kayit-api.php?islem=uret&alt=${alt}&id=${id}`;
+  const sig = (await (await fetch(ap('imza'), { headers: { 'X-Token': TOKEN } })).json()).sig || '';
+  const f = new FormData();
+  f.append('video', new Blob([fs.readFileSync(vid)], { type: 'video/mp4' }), 'deniz.mp4');
+  f.append('kapak', new Blob([fs.readFileSync('/tmp/kurtar-k.jpg')], { type: 'image/jpeg' }), 'kapak.jpg');
+  f.append('ext', 'mp4'); f.append('audio', '1'); f.append('sig', sig);
+  const r = await fetch(ap('yukle'), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f, signal: AbortSignal.timeout(300000) });
+  const txt = await r.text();
+  log(`Kurtarma sonucu: HTTP ${r.status} ${txt.replace(/\s+/g, ' ').slice(0, 300)}`);
+  process.exit(/"ok":true/.test(txt) ? 0 : 1);
+}
 const rastgele = crypto.randomBytes(6 * MB);
 execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1080x1920:r=30:d=12', '-f', 'lavfi', '-i', 'sine=f=440:d=12', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '4M', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', '/tmp/dene-ff.mp4']);
 const ff = fs.readFileSync('/tmp/dene-ff.mp4');
