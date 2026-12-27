@@ -1028,7 +1028,7 @@ async function denizUret1(sc) {
         if (yer) el = { file: f, yer, w: wh[0], h: wh[1] }; else log('El görselinde ekran bulunamadı; çizilmiş telefon kullanılıyor'); }
     } catch (e) { log('El görseli kullanılamadı:', e.message); }
   }
-  if (ghYuz) {
+  const ghHazirla = async () => {   // yüzü ücretsiz SadTalker (GitHub sunucusu) üretecek: ara dosyaları bırak
     const ara = path.join(OUT, 'deniz-ara'); fs.rmSync(ara, { recursive: true, force: true }); fs.mkdirSync(ara, { recursive: true });
     // arka plan: plajın kendi fotoğrafı (sitedeki ana fotoğraf); GitHub sunucusunda Deniz'in arkasına yerleştirilir
     let arka = '';
@@ -1045,10 +1045,17 @@ async function denizUret1(sc) {
       el: el ? { yer: el.yer, w: el.w, h: el.h } : null }));
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'deniz=1\n');
     log('Kayıt ve ses hazır; Deniz\'in yüzü GitHub sunucusunda üretilecek (ücretsiz)');
-    return;
-  }
-  const yuz = TEST ? (execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', ref, '-t', rec.dur.toFixed(2), '-vf', 'scale=720:-2,fps=30,format=yuv420p', path.join(OUT, 'yuz.mp4')]), path.join(OUT, 'yuz.mp4'))
+  };
+  if (ghYuz) return ghHazirla();
+  let yuz;
+  try {
+  yuz = TEST ? (execFileSync('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', ref, '-t', rec.dur.toFixed(2), '-vf', 'scale=720:-2,fps=30,format=yuv420p', path.join(OUT, 'yuz.mp4')]), path.join(OUT, 'yuz.mp4'))
     : yerel ? await yerelAvatar(ref, ses, parts, rec.dur) : await falAvatar(ref, ses, parts, rec.dur);
+  } catch (e) {   // Kling (fal.ai) kullanılamadı: bakiye bitti, anahtar geçersiz, servis kapalı… → video yine de ücretsiz yoldan üretilir
+    if (TEST || yerel) throw e;
+    log('Kling kullanılamadı, ücretsiz SadTalker yoluna geçiliyor:', String(e.message).slice(0, 300));
+    return ghHazirla();
+  }
   await denizBitir(sc, ekran, yuz, ses, rec.dur, el, parts, M.caption || '', ISTEK, pano);
 }
 
