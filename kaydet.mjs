@@ -1069,13 +1069,29 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   if (TEST) { log('DENIZ_TEST: yükleme atlandı'); return; }
   // içeriğe bağla (imza: içerik şu anki hâliyle)
   const sig = (await (await api('imza')).json()).sig || '';
-  const fd = new FormData();
-  fd.append('video', new Blob([fs.readFileSync(out)], { type: 'video/mp4' }), 'deniz.mp4');
-  fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
-  fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
+  const vbuf = fs.readFileSync(out);
+  let parcali = false;   // sunucunun istek boyutu sınırı (post_max_size) aşılırsa video 3 MB'lık parçalar hâlinde gönderilir
+  const parcaGonder = async () => {
+    const CH = 3 * 1048576;
+    for (let n = 0, o = 0; o < vbuf.length; n++, o += CH) {
+      const f = new FormData(); f.append('n', String(n));
+      f.append('parca', new Blob([vbuf.subarray(o, o + CH)], { type: 'application/octet-stream' }), 'parca.bin');
+      const r = await api('parca', { method: 'POST', body: f, signal: AbortSignal.timeout(300000) });
+      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+      if (!j.ok) throw new Error('Parça ' + n + ': ' + j.error);
+    }
+    log('Video parça parça gönderildi:', Math.ceil(vbuf.length / CH), 'parça');
+  };
   for (let deneme = 1; ; deneme++) {
     try {
+      const fd = new FormData();
+      if (parcali) { await parcaGonder(); fd.append('parcali', '1'); }
+      else fd.append('video', new Blob([vbuf], { type: 'video/mp4' }), 'deniz.mp4');
+      fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
+      fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
       const r = await api('yukle', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
+      const j0 = r.clone ? await r.clone().json().catch(() => null) : null;
+      if (!parcali && j0 && !j0.ok && /Video yüklenemedi/.test(String(j0.error || ''))) { parcali = true; log('Video tek seferde sığmadı, parça parça gönderilecek'); deneme--; continue; }
       const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
       if (!j.ok) throw new Error(j.error);
       break;
