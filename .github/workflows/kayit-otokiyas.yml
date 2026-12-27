@@ -59,6 +59,7 @@ jobs:
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
           HD_SITE: https://otokiyas.tr
+          FAL_KEY: ${{ secrets.FAL_KEY }}
           ISTEK: ${{ inputs.istek }}
           SURE: 48
       - id: son
@@ -106,6 +107,7 @@ jobs:
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
           HD_SITE: https://otokiyas.tr
+          FAL_KEY: ${{ secrets.FAL_KEY }}
           ISTEK: ${{ inputs.istek }}
           SURE: 48
       - uses: actions/upload-artifact@v4
