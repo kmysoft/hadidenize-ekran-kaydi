@@ -1071,16 +1071,22 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   const sig = (await (await api('imza')).json()).sig || '';
   const vbuf = fs.readFileSync(out);
   let parcali = false;   // sunucunun istek boyutu sınırı (post_max_size) aşılırsa video 3 MB'lık parçalar hâlinde gönderilir
+  let CH = 3 * 1048576;   // sunucunun sınırı bilinmiyor: parça reddedilirse boyut yarıya iner (en az 256 KB) ve baştan başlanır
   const parcaGonder = async () => {
-    const CH = 3 * 1048576;
-    for (let n = 0, o = 0; o < vbuf.length; n++, o += CH) {
-      const f = new FormData(); f.append('n', String(n));
-      f.append('parca', new Blob([vbuf.subarray(o, o + CH)], { type: 'application/octet-stream' }), 'parca.bin');
-      const r = await api('parca', { method: 'POST', body: f, signal: AbortSignal.timeout(300000) });
-      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-      if (!j.ok) throw new Error('Parça ' + n + ': ' + j.error);
+    for (;;) {
+      let red = false;
+      for (let n = 0, o = 0; o < vbuf.length; n++, o += CH) {
+        const f = new FormData(); f.append('n', String(n));
+        f.append('parca', new Blob([vbuf.subarray(o, o + CH)], { type: 'application/octet-stream' }), 'parca.bin');
+        const r = await api('parca', { method: 'POST', body: f, signal: AbortSignal.timeout(300000) });
+        const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+        if (!j.ok && /alınamadı \(-\)|HTTP 413/.test(String(j.error)) && CH > 262144) { red = true; break; }
+        if (!j.ok) throw new Error('Parça ' + n + ': ' + j.error);
+      }
+      if (!red) break;
+      CH = Math.max(262144, Math.floor(CH / 2)); log('Parça sunucuya sığmadı, küçültülüyor:', Math.round(CH / 1024), 'KB');
     }
-    log('Video parça parça gönderildi:', Math.ceil(vbuf.length / CH), 'parça');
+    log('Video parça parça gönderildi:', Math.ceil(vbuf.length / CH), 'parça ×', Math.round(CH / 1024), 'KB');
   };
   for (let deneme = 1; ; deneme++) {
     try {
