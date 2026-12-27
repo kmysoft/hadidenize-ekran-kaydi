@@ -1095,17 +1095,26 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   };
   for (let deneme = 1; ; deneme++) {
     try {
-      const fd = new FormData();
-      if (parcali) { await parcaGonder(); fd.append('parcali', '1'); }
-      else fd.append('video', new Blob([vbuf], { type: 'video/mp4' }), 'deniz.mp4');
-      fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
-      fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
+      let fd;
+      if (parcali) {   // çok parçalı form sunucuda çözülemiyorsa: dosyalar ham gövde olarak, alanlar düz form olarak
+        for (const [ne, buf] of [['video', vbuf], ['kapak', fs.readFileSync(kapak)]]) {
+          const rh = await yapi('ham&ne=' + ne, { method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' }, signal: AbortSignal.timeout(600000) });
+          const jh = await rh.json().catch(() => ({ ok: false, error: 'HTTP ' + rh.status }));
+          if (!jh.ok) throw new Error(ne + ' gönderilemedi: ' + jh.error);
+        }
+        log('Video ve kapak ham olarak gönderildi');
+        fd = new URLSearchParams({ parcali: '1', ext: 'mp4', audio: '1', sig });
+      } else {
+        fd = new FormData();
+        fd.append('video', new Blob([vbuf], { type: 'video/mp4' }), 'deniz.mp4');
+        fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
+        fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
+      }
       const r = await yapi('yukle', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
       const j0 = r.clone ? await r.clone().json().catch(() => null) : null;
       if (!parcali && j0 && !j0.ok && /Video yüklenemedi/.test(String(j0.error || ''))) {
         log('Video ulaşmadı (' + yol + '):', String(j0.error).slice(0, 300));
-        if (yol === 'uretim') { yol = 'kayit'; log('X-Token ile kayit-api yolundan denenecek'); }
-        else { parcali = true; log('Parça parça gönderilecek'); }
+        parcali = true; log('Dosyalar ham gövde olarak gönderilecek');
         deneme--; continue;
       }
       const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
