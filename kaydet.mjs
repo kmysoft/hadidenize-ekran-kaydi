@@ -11,7 +11,7 @@
 //   CHROME    (yerel deneme) Chrome'un yolu
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 
 let chromium;
@@ -161,7 +161,7 @@ async function record(sc) {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(path.join(OUT, 'kare'), { recursive: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--hide-scrollbars'] });
-  const kartsiz = sc.tur === 'deniz' || sc.tur === 'ege';   // "Deniz anlatıyor": telefon ekranında giriş/kapanış kartı olmaz, Deniz anlatır
+  const kartsiz = sc.tur === 'deniz' || sc.tur === 'ege' || sc.tur === 'klip';   // "Deniz anlatıyor": telefon ekranında giriş/kapanış kartı olmaz, Deniz anlatır
   const ctx = await browser.newContext({
     viewport: { width: W, height: H }, deviceScaleFactor: DSF, isMobile: true, hasTouch: true, locale: 'tr-TR', timezoneId: 'Europe/Istanbul',
     ...(sc.konum ? { geolocation: { latitude: Number(sc.konum.lat), longitude: Number(sc.konum.lng) }, permissions: ['geolocation'] } : {}),
@@ -1264,6 +1264,112 @@ async function tarayiciYukle(url, alanlar, dosyalar) {
   } finally { await browser.close(); }
 }
 
+/* ------------------------------------------------------------ "UGC canlandırma" (otokiyas, Gemini klipleri) ------------------------------------------------------------
+   Klipleri kullanıcının tarayıcısındaki Gemini UGC yardımcısı üretip panele yükler. Burada: sayfanın ekran kaydı, kliplerin baş/son sessizliklerinin
+   kırpılması, üstte kadın (klipler) altta telefon çerçevesinde ekran kaydı, köşede yapay zekâ/marka etiketi, altyazı, sonda logo + alan adı kartı. */
+function sessizKirp(inF, outF) {
+  const dur = Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', inF])).trim()) || 0;
+  let a = 0, b = dur;
+  try {
+    const r = spawnSyncCompat('ffmpeg', ['-hide_banner', '-i', inF, '-af', 'silencedetect=noise=-32dB:d=0.25', '-f', 'null', '-']);
+    const st = [...r.matchAll(/silence_start: ([\d.]+)/g)].map(m => +m[1]), en = [...r.matchAll(/silence_end: ([\d.]+)/g)].map(m => +m[1]);
+    if (st.length && st[0] < 0.05 && en.length) a = Math.max(0, en[0] - 0.08);               // baştaki sessizlik
+    const sonSt = st.length ? st[st.length - 1] : null;
+    if (sonSt !== null && sonSt > a + 0.8 && (en.length < st.length || en[en.length - 1] >= dur - 0.05)) b = Math.min(dur, sonSt + 0.15);   // sondaki sessizlik
+  } catch (e) { log('Sessizlik ölçülemedi:', e.message); }
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', a.toFixed(3), '-to', b.toFixed(3), '-i', inF,
+    '-vf', 'fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p', '-af', 'aresample=48000,aformat=channel_layouts=stereo',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', outF], { stdio: 'inherit' });
+  return Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', outF])).trim()) || (b - a);
+}
+function spawnSyncCompat(cmd, args) {   // ffmpeg çıktısını (stderr) metin olarak döndürür
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20 });
+  return String(r.stderr || '') + String(r.stdout || '');
+}
+async function klipUret(sc) {
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  try {
+    dzMarka(sc);
+    await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
+    log('UGC canlandırma:', sc.title, '·', sc.path, '·', (sc.klipler || []).length, 'klip');
+    fs.mkdirSync(OUT, { recursive: true });
+    // 1) klipleri indir ve sessizlikleri kırp
+    const kd = path.join(os.tmpdir(), 'ugc-klip'); fs.rmSync(kd, { recursive: true, force: true }); fs.mkdirSync(kd, { recursive: true });
+    const parts = []; let t = 0; const liste = [];
+    for (const [i, k] of (sc.klipler || []).entries()) {
+      const ham = path.join(kd, `ham${i}` + (path.extname(String(k.url)) || '.mp4')), kes = path.join(kd, `k${i}.mp4`);
+      if (!(await indirDosya(`${ADMIN}/${k.url}`, ham))) throw new Error(`Klip ${i + 1} indirilemedi`);
+      const d = sessizKirp(ham, kes);
+      log(`Klip ${i + 1}: ${d.toFixed(1)} sn (sessizlikler kırpıldı)`);
+      parts.push({ t, dur: d, text: String(k.metin || '') }); t += d; liste.push(`file '${kes}'`);
+    }
+    if (!parts.length) throw new Error('Klip yok');
+    // toplam 20-25 sn: uzunsa kliplerin sonundan eşit kırp
+    const maxS = Number(sc.sure_max || 25);
+    if (t > maxS) {
+      const k = maxS / t; t = 0; liste.length = 0;
+      for (const [i, p] of parts.entries()) {
+        const kes = path.join(kd, `k${i}.mp4`), kis = path.join(kd, `s${i}.mp4`), d = p.dur * k;
+        execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', kes, '-t', d.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', kis]);
+        p.t = t; p.dur = d; t += d; liste.push(`file '${kis}'`);
+      }
+    }
+    if (t < Number(sc.sure_min || 20)) log(`Not: klipler kısa (${t.toFixed(1)} sn); kapanış kartıyla birlikte yayımlanacak`);
+    fs.writeFileSync(path.join(kd, 'liste.txt'), liste.join('\n'));
+    const yuz = path.join(kd, 'yuz.mp4'), ses = path.join(kd, 'ses.wav');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', path.join(kd, 'liste.txt'), '-c', 'copy', yuz]);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', yuz, '-vn', '-ac', '2', '-ar', '48000', ses]);
+    // 2) sayfanın ekran kaydı (klip süresi kadar)
+    const rec = await record({ ...sc, sure: Math.max(15, Math.ceil(t) + 2) });
+    const ekran = encode(rec, 'ekran.mp4');
+    fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
+    // 3) üst: kadın, alt: telefon çerçevesinde ekran kaydı, köşede etiket
+    const ana = path.join(OUT, 'ugc-ana.mp4');
+    denizBirlestir(ekran, yuz, ses, t, ana, null);
+    // 4) altyazı (her klibin cümlesi, üst alanın altında)
+    const font = dzAsset('Manrope-700.ttf');
+    const satirla = (txt, max = 24) => {   // kelime sınırında en fazla 2-3 satır
+      const out = []; let cur = '';
+      for (const w of String(txt).split(/\s+/).filter(Boolean)) { if (cur && (cur + ' ' + w).length > max) { out.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w; }
+      if (cur) out.push(cur);
+      return out;
+    };
+    const vf = parts.flatMap((p, i) => {
+      const sat = satirla(p.text), yb = DZ.YUZ_H - 130 - sat.length * 66;
+      return sat.map((line, j) => {
+        const tf = path.join(kd, `alt${i}-${j}.txt`); fs.writeFileSync(tf, line);
+        return `drawtext=fontfile='${font}':textfile='${tf}':fontsize=50:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=14:`
+          + `x=(w-text_w)/2:y=${yb + j * 66}:enable='between(t,${p.t.toFixed(3)},${(p.t + p.dur).toFixed(3)})'`;
+      });
+    }).join(',');
+    const altli = path.join(OUT, 'ugc-alt.mp4');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', ana, '-vf', vf + ',format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', altli], { stdio: 'inherit' });
+    // 5) kapanış kartı: logo + alan adı (2,5 sn, sessiz)
+    const kart = path.join(kd, 'kart.mp4'), logo = path.join(kd, 'logo.png');
+    let logoVar = false;
+    if (sc.logo) { try { logoVar = await indirDosya(String(sc.logo), logo); } catch (e) { log('Logo indirilemedi:', e.message); } }
+    const alan = path.join(kd, 'alan.txt'); fs.writeFileSync(alan, String(sc.alan || 'otokiyas.tr'));
+    const kartArgs = ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=${DZR.zemin}:s=${DZ.W}x${DZ.H}:r=30:d=2.5`, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'];
+    let kfc = `[0:v]drawtext=fontfile='${font}':textfile='${alan}':fontsize=78:fontcolor=white:x=(w-text_w)/2:y=h*0.58[a]`;
+    if (logoVar) { kartArgs.push('-i', logo); kfc = `[2:v]scale=560:-1[lg];[0:v][lg]overlay=(W-w)/2:H*0.36[b];[b]drawtext=fontfile='${font}':textfile='${alan}':fontsize=78:fontcolor=white:x=(w-text_w)/2:y=h*0.58[a]`; }
+    kfc += `;[a]drawbox=x=(iw-220)/2:y=ih*0.58+120:w=220:h=8:color=${DZR.vurgu}:t=fill,fade=t=in:st=0:d=0.3,format=yuv420p[v]`;
+    execFileSync('ffmpeg', [...kartArgs, '-filter_complex', kfc, '-map', '[v]', '-map', '1:a', '-t', '2.5', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', kart], { stdio: 'inherit' });
+    // 6) birleştir + kapak + yükle
+    const out = path.join(OUT, 'ugc.mp4');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', altli, '-i', kart, '-filter_complex', '[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]', '-map', '[v]', '-map', '[a]',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', out], { stdio: 'inherit' });
+    const kapak = path.join(OUT, 'kapak.jpg');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
+    log('Video:', out, (fs.statSync(out).size / 1048576).toFixed(1) + ' MB', '·', (t + 2.5).toFixed(1), 'sn');
+    if (TEST) return;
+    await videoYukle(sc, out, kapak, ISTEK);
+    log('UGC canlandırma tamam: içerik #' + sc.id);
+  } catch (e) {
+    if (ADMIN && !TEST && !(e instanceof EveBirak) && !(e instanceof Erisilemedi)) await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message).slice(0, 300) }) }).catch(() => {});
+    throw e;
+  }
+}
+
 /** Birleştir, kapak çıkar, panele yükle */
 async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, pano) {
   dzMarka(sc);
@@ -1345,6 +1451,11 @@ try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
+  if (['deniz', 'ege', 'klip'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
+    P = Object.assign({}, PROFIL, sc0.site, { sel: Object.assign({}, sc0.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc0.site.outro || {}) });
+    if (sc0.site.url) BASE_URL = String(sc0.site.url).replace(/\/+$/, '');
+  }
+  if (sc0.tur === 'klip') { await klipUret(sc0); process.exit(0); }
   if (sc0.tur === 'deniz') { await denizUret(sc0); process.exit(0); }
   if (sc0.tur === 'ege') { await egeUret(sc0); process.exit(0); }
   const sc = sc0;
