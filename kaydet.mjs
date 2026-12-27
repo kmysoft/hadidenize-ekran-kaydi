@@ -984,8 +984,10 @@ async function denizUret1(sc) {
   // Bu makine kaydı ve sesi hazırlayıp deniz-ara/ klasörüne bırakır; yüz videosu gelince "bitir" işi birleştirip yükler.
   // DENIZ_MODEL=yerel: SadTalker'ı bu makinede çalıştır (evdeki eski işlemcide ~20 saat sürer, önerilmez)
   const yerel = !TEST && process.env.DENIZ_MODEL === 'yerel';
-  // Deniz HER ZAMAN ücretsiz (SadTalker, GitHub sunucusu). FAL_KEY depoda olsa bile Kling yalnızca senaryo açıkça isterse (sc.model === 'fal')
-  const falIste = sc.model === 'fal' && !!(process.env.FAL_KEY || '').trim();
+  // hadidenize'de Deniz HER ZAMAN ücretsiz (SadTalker, GitHub sunucusu); Kling yalnızca senaryo açıkça isterse (sc.model === 'fal').
+  // otokiyas'ta (Kaan) FAL_KEY varsa Kling (o sitenin tercihi). Senaryo model 'ucretsiz' derse her iki sitede de ücretsiz.
+  const otokiyas = /otokiyas/.test(String(process.env.HD_SITE || ''));
+  const falIste = !!(process.env.FAL_KEY || '').trim() && sc.model !== 'ucretsiz' && (sc.model === 'fal' || otokiyas);
   const ghYuz = !TEST && !yerel && !falIste;
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   dzMarka(sc);
