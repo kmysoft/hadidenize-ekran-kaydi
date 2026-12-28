@@ -8,6 +8,8 @@ on:
       kapanis:  { description: 'Kapanış klibi no', default: '4' }
       orta_ses: { description: 'Ortadaki ekran kaydına sesi konacak klip no (boş = sessiz)', default: '3' }
       sayfalar: { description: 'yol|başlık;yol|başlık', default: '/bugun-yuzmeye-uygun-plajlar/tr|Bugün yüzmeye uygun plajlar;/tatil-planla/tr|Tatil planla' }
+permissions:
+  contents: write
 jobs:
   demo:
     runs-on: [self-hosted, ev]
@@ -31,3 +33,9 @@ jobs:
           SAYFALAR: ${{ inputs.sayfalar }}
       - uses: actions/upload-artifact@v4
         with: { name: ugc-demo, path: out/ugc-demo.mp4, retention-days: 3 }
+      - name: Kontrol için kareler (geçici dal)
+        run: |
+          mkdir -p kontrol && for t in 1 6 12 18 24 30 36 40; do ffmpeg -y -v error -ss $t -i out/ugc-demo.mp4 -frames:v 1 -vf scale=360:-1 kontrol/k$t.jpg; done
+          ffprobe -v error -show_entries format=duration -of csv=p=0 out/ugc-demo.mp4 > kontrol/sure.txt
+          git config user.name runner; git config user.email runner@localhost
+          git checkout -q -b demo-kontrol && git add -f kontrol && git commit -qm kontrol && git push -qf origin demo-kontrol
