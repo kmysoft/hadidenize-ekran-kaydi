@@ -37,4 +37,4 @@ for hedef in reversed(bek[-3:]):
         if benzer(w, hedef): b = e; break
     if b is not None: break
 a = None if a is None else float(a); b = None if b is None else float(b)   # numpy float32 → JSON
-print(json.dumps({'a': a, 'b': b, 'duyulan': duyulan, 'eslesti': a is not None and b is not None and b - a > 1.0}, ensure_ascii=False))
+print(json.dumps({'a': a, 'b': b, 'duyulan': duyulan, 'eslesti': a is not None and b is not None and b - a > 1.0}))   # ASCII kaçışlı: ev makinesinin yerel ayarı UTF-8 olmasa da yazdırılır
