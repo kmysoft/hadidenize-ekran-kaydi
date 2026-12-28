@@ -14,9 +14,14 @@ def benzer(a, b):
     return k >= 3 and a[:k] == b[:k]
 
 dosya, metin = sys.argv[1], sys.argv[2]
+import subprocess
+import numpy as np
 from faster_whisper import WhisperModel
+# ses ffmpeg ile çözülür (faster-whisper'ın PyAV sürümü uyuşmazlığına takılmamak için): 16 kHz mono float32
+pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', dosya, '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], capture_output=True, check=True).stdout
+ses = np.frombuffer(pcm, dtype=np.float32).copy()
 model = WhisperModel('small', device='cpu', compute_type='int8')
-segs, _ = model.transcribe(dosya, language='tr', word_timestamps=True, vad_filter=False, beam_size=5,
+segs, _ = model.transcribe(ses, language='tr', word_timestamps=True, vad_filter=False, beam_size=5,
                            initial_prompt=metin)
 kel = [w for s in segs for w in (s.words or [])]
 duyulan = ' '.join(w.word.strip() for w in kel)
