@@ -1247,11 +1247,13 @@ async function ugcUret(sc) {
     const rec = await record({ ...sc, sure: Math.ceil(dur) + 1 });
     const ekran = encode(rec, 'ekran.mp4');
     fs.rmSync(path.join(OUT, 'kare'), { recursive: true, force: true });
-    dzMarka({}); DZR.etiket = fs.existsSync(dzAsset('etiket-ugc.png')) ? 'etiket-ugc.png' : 'etiket.png';
+    if (sc.marka) dzMarka(sc);   // otokiyas: kendi renkleri ve yapay zekâ etiketi senaryodan
+    else { dzMarka({}); DZR.etiket = fs.existsSync(dzAsset('etiket-ugc.png')) ? 'etiket-ugc.png' : 'etiket.png'; }
     const ana = denizBirlestir(ekran, yuz, ses, dur, path.join(OUT, 'ugc-ana.mp4'), null);
     // logo (köşe), altyazı (klip klip), kapanış kartı (logo + alan adı)
     const logo = path.join(OUT, 'logo.png');
-    if (!await indirDosya(`${ADMIN}/${sc.logo || 'ig/assets/hadidenize-logo.png'}`, logo)) throw new Error('Logo indirilemedi');
+    const logoUrl = /^https?:\/\//.test(String(sc.logo || '')) ? String(sc.logo) : `${ADMIN}/${sc.logo || 'ig/assets/hadidenize-logo.png'}`;
+    if (!await indirDosya(logoUrl, logo)) throw new Error('Logo indirilemedi');
     const [lw, lh] = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', logo])).trim().split(',').map(Number);
     const kh = Math.round(190 * lh / lw / 2) * 2, kutu = path.join(OUT, 'logo-kutu.png');   // köşe logosu beyaz zemin üzerinde (logo yazısı koyu)
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=white:s=218x${kh + 18}`, '-i', logo, '-filter_complex', `[1:v]scale=190:${kh}[l];[0:v][l]overlay=14:9`, '-frames:v', '1', kutu]);
@@ -1269,8 +1271,8 @@ async function ugcUret(sc) {
     const fc = [
       `[2:v]format=rgba,colorchannelmixer=aa=0.94[lg]`, `[0:v][lg]overlay=W-w-28:34,${alt.join(',')},format=yuv420p,setsar=1[a]`,
       `color=c=white:s=1080x1920:r=30:d=${KART}[kz]`, `[1:v]scale=520:-1[lg2]`,
-      `[kz][lg2]overlay=(W-w)/2:(H-h)/2-140,drawtext=fontfile=${F7}:textfile=${yaz('alan', sc.alan || 'hadidenize.com')}:expansion=none:fontsize=72:fontcolor=0x06344D:x=(w-text_w)/2:y=h/2+40,`
-        + `drawtext=fontfile=${F5}:textfile=${yaz('link', 'link profilde')}:expansion=none:fontsize=42:fontcolor=0xF38209:x=(w-text_w)/2:y=h/2+140,format=yuv420p,setsar=1[c]`,
+      `[kz][lg2]overlay=(W-w)/2:(H-h)/2-140,drawtext=fontfile=${F7}:textfile=${yaz('alan', sc.alan || 'hadidenize.com')}:expansion=none:fontsize=72:fontcolor=${/^0x[0-9A-Fa-f]{6}$/.test(String((sc.renk || {}).alan || '')) ? sc.renk.alan : '0x06344D'}:x=(w-text_w)/2:y=h/2+40,`
+        + `drawtext=fontfile=${F5}:textfile=${yaz('link', 'link profilde')}:expansion=none:fontsize=42:fontcolor=${/^0x[0-9A-Fa-f]{6}$/.test(String((sc.renk || {}).link || '')) ? sc.renk.link : '0xF38209'}:x=(w-text_w)/2:y=h/2+140,format=yuv420p,setsar=1[c]`,
       `anullsrc=r=48000:cl=stereo,atrim=0:${KART}[cs]`, `[0:a]atrim=0:${D},asetpts=PTS-STARTPTS[as]`,
       `[a][as][c][cs]concat=n=2:v=1:a=1[v][au]`];
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', ana, '-i', logo, '-i', kutu, '-filter_complex', fc.join(';'), '-map', '[v]', '-map', '[au]', '-r', '30',
@@ -1614,7 +1616,7 @@ try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
-  if (['deniz', 'ege', 'klip'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
+  if (['deniz', 'ege', 'klip', 'ugc'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
     P = Object.assign({}, PROFIL, sc0.site, { sel: Object.assign({}, sc0.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc0.site.outro || {}) });
     if (sc0.site.url) BASE_URL = String(sc0.site.url).replace(/\/+$/, '');
   }

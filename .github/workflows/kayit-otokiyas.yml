@@ -90,6 +90,11 @@ jobs:
         run: |
           if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; google-chrome --version; else npx playwright install --with-deps chromium; fi
       - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
+      - name: Konuşma tanıma önbelleği (UGC klip kırpma)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hd-whisper
+          key: whisper-v1-${{ runner.os }}-${{ hashFiles('deniz/sozkes.py') }}
       # Sunucudaki SSL kurulumunda ara sertifika eksikse Node bağlanamıyor ("unable to verify the first certificate").
       # Chrome'un yaptığı gibi eksik ara sertifikayı sertifikadaki adresten indirip Node'a tanıtır.
       - name: SSL ara sertifikası
