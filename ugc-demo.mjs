@@ -52,26 +52,26 @@ function klipHazirla(no) {
 // Sayfanın telefon ekranında yavaş kaydırmalı gerçek kaydı
 async function kaydet(yol, sn, dosya) {
   if (process.env.SAHTE_EKRAN) { ff(['-f', 'lavfi', '-i', `testsrc2=s=1080x1920:r=30:d=${sn}`, '-an', ...V, dosya]); return; }   // yerel deneme
+  // Kare kare: her karede kaydırma konumu belirlenir, ekran görüntüsü alınır → akıcı ve keskin (1080 genişlik)
   const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--hide-scrollbars'] });
-  const dir = path.join(OUT, 'vid-' + path.basename(dosya, '.mp4')); fs.mkdirSync(dir, { recursive: true });
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 693 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'tr-TR',
-    recordVideo: { dir, size: { width: 780, height: 1386 } },
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 693 }, deviceScaleFactor: 1080 / 390, isMobile: true, hasTouch: true, locale: 'tr-TR',
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 HDKayit' });
   await ctx.addInitScript(() => { try { localStorage.setItem('umami.disabled', '1'); localStorage.setItem('cookie_ok', '1'); } catch (e) {} });
   await ctx.route(/umami|googletagmanager|google-analytics|googlesyndication|doubleclick|clarity\.ms/, (r) => r.abort());
   const page = await ctx.newPage();
-  const t0 = Date.now();
   await page.goto(SITE + yol, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
-  await page.waitForTimeout(1500);
-  const bas = (Date.now() - t0) / 1000;
+  await page.addStyleTag({ content: 'html{scroll-behavior:auto!important}' }).catch(() => {});
+  await page.waitForTimeout(2000);
   const h = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-  const hedef = Math.min(h, 2600), adim = 40, n = Math.round((sn - 1.5) * 1000 / adim);
-  for (let i = 1; i <= n; i++) { await page.evaluate((y) => scrollTo(0, y), Math.round(hedef * (0.5 - 0.5 * Math.cos(Math.PI * i / n)))); await page.waitForTimeout(adim); }
-  await page.waitForTimeout(1500);
+  const hedef = Math.min(h, 1800), FPS = 30, n = Math.round(sn * FPS), dur = Math.round(FPS * 1.2);   // ilk ve son 1,2 sn durur
+  const kd = path.join(OUT, 'kare-' + path.basename(dosya, '.mp4')); fs.mkdirSync(kd, { recursive: true });
+  for (let i = 0; i < n; i++) {
+    const u = Math.min(1, Math.max(0, (i - dur) / Math.max(1, n - 2 * dur)));
+    await page.evaluate((y) => scrollTo(0, y), Math.round(hedef * (0.5 - 0.5 * Math.cos(Math.PI * u))));
+    await page.screenshot({ path: path.join(kd, String(i).padStart(4, '0') + '.jpg'), type: 'jpeg', quality: 88 });
+  }
   await ctx.close(); await browser.close();
-  const webm = fs.readdirSync(dir).find((f) => f.endsWith('.webm'));
-  // sayfa yüklenirken geçen kısmı at, 1080x1920'ye oturt (üst/alt koyu zemin)
-  ff(['-ss', bas.toFixed(2), '-i', path.join(dir, webm), '-t', String(sn), '-vf', 'scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x06344D,fps=30,setsar=1', '-an', ...V, dosya]);
+  ff(['-framerate', String(FPS), '-i', path.join(kd, '%04d.jpg'), '-vf', 'scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x06344D,setsar=1', '-an', ...V, dosya]);
 }
 
 // Ekran kaydı + üstte başlık + (varsa) anlatıcının sesi
