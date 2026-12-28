@@ -36,4 +36,5 @@ for hedef in reversed(bek[-3:]):
     for w, s, e in reversed(dw):
         if benzer(w, hedef): b = e; break
     if b is not None: break
+a = None if a is None else float(a); b = None if b is None else float(b)   # numpy float32 → JSON
 print(json.dumps({'a': a, 'b': b, 'duyulan': duyulan, 'eslesti': a is not None and b is not None and b - a > 1.0}, ensure_ascii=False))
