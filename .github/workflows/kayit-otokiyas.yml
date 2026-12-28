@@ -31,10 +31,6 @@ on:
         description: 'Sıradaki UGC videosunun klip senaryosunu günlüğe yaz (yukle_dene ile)'
         type: boolean
         default: false
-      demo_dene:
-        description: 'UGC örnek servis/ilan denetimi'
-        type: boolean
-        default: false
 jobs:
   dene:
     if: ${{ inputs.yukle_dene }}
@@ -70,7 +66,6 @@ jobs:
           KURTAR: ${{ inputs.kurtar_run && '1' || '' }}
           KURTAR_ICERIK: ${{ inputs.kurtar_icerik }}
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
-          DEMO_DENE: ${{ inputs.demo_dene && '1' || '' }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
   kayit:
