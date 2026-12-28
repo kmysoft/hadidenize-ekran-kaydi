@@ -1,0 +1,33 @@
+name: UGC demo (tek seferlik)
+# 2 Veo klibi (açılış + kapanış) + ortada sitenin gerçek ekran kaydı. Yayına gitmez; video artifact olarak iner.
+on:
+  workflow_dispatch:
+    inputs:
+      vid:      { description: 'UGC video id', default: 'u261228mert01' }
+      acilis:   { description: 'Açılış klibi no', default: '1' }
+      kapanis:  { description: 'Kapanış klibi no', default: '4' }
+      orta_ses: { description: 'Ortadaki ekran kaydına sesi konacak klip no (boş = sessiz)', default: '3' }
+      sayfalar: { description: 'yol|başlık;yol|başlık', default: '/bugun-yuzmeye-uygun-plajlar/tr|Bugün yüzmeye uygun plajlar;/tatil-planla/tr|Tatil planla' }
+jobs:
+  demo:
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+      - name: Chrome
+        run: if command -v google-chrome >/dev/null; then echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"; else npx playwright install chromium; fi
+      - name: Demo videoyu üret
+        run: node ugc-demo.mjs
+        env:
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+          VID: ${{ inputs.vid }}
+          ACILIS: ${{ inputs.acilis }}
+          KAPANIS: ${{ inputs.kapanis }}
+          ORTA_SES: ${{ inputs.orta_ses }}
+          SAYFALAR: ${{ inputs.sayfalar }}
+      - uses: actions/upload-artifact@v4
+        with: { name: ugc-demo, path: out/ugc-demo.mp4, retention-days: 3 }
