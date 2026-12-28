@@ -1409,6 +1409,166 @@ async function ugcUret(sc) {
   }
 }
 
+/** otokiyas "UGC 3 klip": açılış (Veo) + ortada sitenin 2 sayfasının gerçek ekran kaydı (sesi 2. Veo klibinden) + kapanış (Veo) + logo kartı.
+ *  Senaryo: klipler [3 × {url, soz, cumle}], sayfalar [{yol, yazi}, {yol, yazi}], orta [1. sayfanın cümlesi, 2. sayfanın cümlesi], marka, renk, logo, alan. */
+async function ugc3Kayit(yol, sn, dosya, kd) {
+  // kare kare: her karede kaydırma konumu + jpeg ekran görüntüsü → 30 fps, 1080x1920, keskin
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--hide-scrollbars'] });
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 693 }, deviceScaleFactor: 1080 / 390, isMobile: true, hasTouch: true, locale: 'tr-TR', timezoneId: 'Europe/Istanbul',
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 ' + P.ua });
+    await ctx.addInitScript(() => { try { localStorage.setItem('umami.disabled', '1'); localStorage.setItem('cookie_ok', '1'); } catch (e) {} });
+    await ctx.route(/umami|googletagmanager|google-analytics|googlesyndication|doubleclick|clarity\.ms/, r => r.abort());
+    const page = await ctx.newPage();
+    for (let d = 1; ; d++) {
+      try { await page.goto(BASE_URL + yol, { waitUntil: 'load', timeout: 60000 }); break; }
+      catch (e) { if (!agHatasi(e) || d === 3) throw new Erisilemedi('Site açılamadı: ' + e.message.split('\n')[0]); await sleep(60000 * d); }
+    }
+    await page.addStyleTag({ content: 'html{scroll-behavior:auto!important}' }).catch(() => {});
+    await page.evaluate(async hide => {
+      document.querySelectorAll('img[loading="lazy"]').forEach(i => { i.loading = 'eager'; });
+      document.querySelectorAll(hide).forEach(n => { if (n !== document.body && n !== document.documentElement) n.style.display = 'none'; });
+      try { await document.fonts.ready; } catch (e) {}
+    }, P.hide || '');
+    // geç yüklenen bölümler (ilan kartları vb.) gelsin: sayfayı bir kez aşağı-yukarı gez
+    await page.evaluate(async () => { const h = document.documentElement.scrollHeight; for (let y = 0; y < h; y += 500) { scrollTo(0, y); await new Promise(r => setTimeout(r, 120)); } scrollTo(0, 0); });
+    await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+    await sleep(1500);
+    // kaydırma asıl içerikte biter: footer'ın üst kenarı ekranın altına gelene kadar
+    const FPS = 30, n = Math.round(sn * FPS), dur = Math.round(FPS * 1.2);
+    const hedef = await page.evaluate(sinir => {
+      const max = document.documentElement.scrollHeight - innerHeight;
+      const f = document.querySelector('footer, .site-footer, #footer');
+      const ust = f ? f.getBoundingClientRect().top + scrollY - innerHeight : max;
+      return Math.max(0, Math.min(max, ust, sinir));
+    }, Math.round(240 * Math.max(1, sn - 2.4)));   // en çok ~240 px/sn: okunabilir kalsın
+    fs.rmSync(kd, { recursive: true, force: true }); fs.mkdirSync(kd, { recursive: true });
+    for (let i = 0; i < n; i++) {
+      const u = Math.min(1, Math.max(0, (i - dur) / Math.max(1, n - 2 * dur)));   // başta ve sonda 1,2 sn durur, arada cosinüs
+      await page.evaluate(y => scrollTo(0, y), Math.round(hedef * (0.5 - 0.5 * Math.cos(Math.PI * u))));
+      await page.screenshot({ path: path.join(kd, String(i).padStart(4, '0') + '.jpg'), type: 'jpeg', quality: 92 });
+    }
+    await ctx.close();
+  } finally { await browser.close().catch(() => {}); }
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', '30', '-i', path.join(kd, '%04d.jpg'), '-vf', 'scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1',
+    '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30', dosya]);
+  fs.rmSync(kd, { recursive: true, force: true });
+}
+
+async function ugc3Uret(sc) {
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  try {
+    if (!ADMIN || !TOKEN) throw new Error('HD_ADMIN/HD_TOKEN yok');
+    if ((sc.klipler || []).length !== 3 || (sc.sayfalar || []).length !== 2) throw new Error('UGC senaryosu 3 klip ve 2 sayfa bekliyor');
+    await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
+    log('UGC (3 klip + ekran kaydı):', sc.title);
+    fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+    const tmp = path.join(os.tmpdir(), 'hd-ugc3'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+    const V = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30'], A = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
+    const sure = f => Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f])).trim());
+    // klipler: indir, uydurma/sessiz baş-son kes (faster-whisper + sessizlik), 1080x1920 30 kare, ses -14 LUFS
+    const par = [];
+    for (let i = 0; i < 3; i++) {
+      const k = sc.klipler[i], f = path.join(tmp, `k${i}.mp4`), g = path.join(tmp, `p${i}.mp4`);
+      if (!await indirDosya(`${ADMIN}/${k.url}`, f)) throw new Error(`Klip ${i + 1} indirilemedi`);
+      const r = konusmaAraligi(f), sz = sozAraligi(f, k.soz || k.cumle);
+      if (sz) { r.a = Math.max(r.a, sz.a - 0.12); r.b = Math.min(r.b, sz.b + 0.25); if (r.b - r.a < 1) { r.a = sz.a - 0.12; r.b = sz.b + 0.25; } }
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', r.a.toFixed(3), '-to', r.b.toFixed(3), '-i', f, '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1',
+        '-af', 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11', ...V, ...A, g]);
+      par.push({ file: g, dur: sure(g), text: k.cumle });
+      log(`Klip ${i + 1}: ${r.a.toFixed(2)}–${r.b.toFixed(2)} sn → ${par[i].dur.toFixed(2)} sn · ${k.cumle}`);
+    }
+    // orta bölüm: 2. klibin yalnızca sesi; sayfa geçişi sesteki 1. cümlenin payına göre
+    // orta bölüm: 2. klibin yalnızca sesi. İki cümle arasındaki duraksamadan bölünür: 1. cümle 1. sayfada, 2. cümle 2. sayfa açılınca
+    const ses = path.join(tmp, 'orta.wav');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', par[1].file, '-vn', '-ar', '48000', '-ac', '2', ses]);
+    const sesD = sure(ses);
+    const orta = (sc.orta || []).length === 2 && sc.orta[1] ? sc.orta : null;
+    const kel = s => String(s).split(/\s+/).filter(Boolean).length;
+    let kes = sesD;
+    if (orta) {
+      const tah = sesD * kel(orta[0]) / Math.max(1, kel(orta[0]) + kel(orta[1]));
+      const r = spawnSync('ffmpeg', ['-hide_banner', '-i', ses, '-af', 'silencedetect=n=-35dB:d=0.12', '-f', 'null', '-'], { encoding: 'utf8' });
+      const sb = [...String(r.stderr).matchAll(/silence_start: ([\d.]+)/g)].map(m => +m[1]), se = [...String(r.stderr).matchAll(/silence_end: ([\d.]+)/g)].map(m => +m[1]);
+      const aday = sb.map((x, i) => (x + (se[i] ?? x)) / 2).filter(m => m > 1 && m < sesD - 1 && Math.abs(m - tah) < 1.5).sort((x, y) => Math.abs(x - tah) - Math.abs(y - tah));
+      kes = aday.length ? aday[0] : tah;
+    }
+    const s1 = path.join(tmp, 'orta1.wav'), s2 = path.join(tmp, 'orta2.wav');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', ses, '-t', kes.toFixed(3), s1]);
+    const d1 = sure(s1), d2 = orta ? sesD - kes : 0;
+    if (orta) execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', kes.toFixed(3), '-i', ses, s2]);
+    const GIR = 0.3;   // sayfa açıldıktan sonra konuşma başlar
+    let ortaD = Math.min(20, Math.max(15, sesD + 4));
+    const toplam0 = par[0].dur + par[2].dur + 3;
+    if (toplam0 + ortaD < 35) ortaD = Math.min(20, 35 - toplam0);
+    let sn = orta ? [ortaD / 2, ortaD / 2] : [ortaD * 0.55, ortaD * 0.45];
+    if (orta) {   // her sayfa kendi cümlesi bitince en az 0,8 sn daha görünür
+      sn[0] = Math.max(sn[0], d1 + GIR + 0.8); sn[1] = Math.max(ortaD - sn[0], d2 + GIR + 0.8); ortaD = sn[0] + sn[1];
+    }
+    log(`Orta: ses ${sesD.toFixed(1)} sn (bölünme ${kes.toFixed(2)} sn), ekran ${sn[0].toFixed(1)} + ${sn[1].toFixed(1)} sn`);
+    const F7 = dzAsset('Manrope-700.ttf'), F5 = dzAsset('Manrope-500.ttf');
+    const yaz = (ad, t) => { const f = path.join(tmp, ad + '.txt'); fs.writeFileSync(f, t); return f; };
+    const renk = (v, d) => /^0x[0-9A-Fa-f]{6}$/.test(String(v || '')) ? String(v) : d;
+    const zemin = renk((sc.marka || {}).zemin, '0x141518');
+    const ekranlar = [];
+    for (let i = 0; i < 2; i++) {
+      const s = sc.sayfalar[i], e = path.join(tmp, `ekran${i}.mp4`), o = path.join(tmp, `orta${i}.mp4`);
+      await ugc3Kayit(s.yol, sn[i], e, path.join(tmp, 'kare' + i));
+      // başlık kutusu üst menünün altında (y ≈ 230), menünün üstüne binmez
+      const bas = `drawtext=fontfile=${F7}:textfile=${yaz('baslik' + i, s.yazi)}:expansion=none:fontsize=56:fontcolor=white:box=1:boxcolor=${zemin}@0.93:boxborderw=22:x=(w-text_w)/2:y=240`;
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', e, '-vf', bas, '-an', ...V, o]);
+      ekranlar.push(o); log('Sayfa:', s.yol, sn[i].toFixed(1), 'sn');
+    }
+    const ol = path.join(tmp, 'orta-liste.txt'); fs.writeFileSync(ol, ekranlar.map(p => `file '${p}'`).join('\n'));
+    const ortaV = path.join(tmp, 'orta-v.mp4'), ortaF = path.join(tmp, 'orta.mp4');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', ol, '-c', 'copy', ortaV]);
+    const sesArg = orta ? ['-i', s1, '-i', s2] : ['-i', s1];
+    const karis = orta ? `[1:a]adelay=${Math.round(GIR * 1000)}:all=1[x1];[2:a]adelay=${Math.round((sn[0] + GIR) * 1000)}:all=1[x2];[x1][x2]amix=inputs=2:normalize=0:duration=longest,apad,atrim=0:${ortaD.toFixed(2)},aformat=channel_layouts=stereo[a]`
+      : `[1:a]adelay=${Math.round(GIR * 1000)}:all=1,apad,atrim=0:${ortaD.toFixed(2)},aformat=channel_layouts=stereo[a]`;
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', ortaV, ...sesArg, '-filter_complex', karis, '-map', '0:v', '-map', '[a]', '-t', ortaD.toFixed(2), '-c:v', 'copy', ...A, ortaF]);
+    // gövde: açılış + orta + kapanış
+    const gl = path.join(tmp, 'govde-liste.txt'); fs.writeFileSync(gl, [par[0].file, ortaF, par[2].file].map(p => `file '${p}'`).join('\n'));
+    const govde = path.join(tmp, 'govde.mp4');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', gl, ...V, ...A, govde]);
+    const dur = sure(govde);
+    // altyazı: açılış ve kapanışta klibin cümlesi; ortada sayfa sayfa
+    const satir = t => { const sat = ['']; for (const w of String(t).split(/\s+/)) { const l = sat[sat.length - 1]; if ((l + ' ' + w).trim().length > 30 && l) sat.push(w); else sat[sat.length - 1] = (l + ' ' + w).trim(); } return sat.slice(0, 4); };
+    const t0 = par[0].dur;
+    const parcalar = [[0, t0, par[0].text], ...(orta ? [[t0 + GIR, t0 + GIR + d1, orta[0]], [t0 + sn[0] + GIR, t0 + sn[0] + GIR + d2, orta[1]]] : [[t0 + GIR, t0 + GIR + d1, par[1].text]]),
+      [t0 + ortaD, dur, par[2].text]];
+    const alt = [];
+    parcalar.forEach(([a, b, t], i) => { if (b - a < 0.3) return; const sl = satir(t); sl.forEach((l, j) => alt.push(`drawtext=fontfile=${F7}:textfile=${yaz(`alt${i}-${j}`, l)}:expansion=none:fontsize=50:fontcolor=white:borderw=4:bordercolor=black@0.85:box=1:boxcolor=black@0.4:boxborderw=10:x=(w-text_w)/2:y=${1560 - (sl.length - 1) * 66 + j * 66}:enable='between(t,${a.toFixed(2)},${b.toFixed(2)})'`)); });
+    // köşe logosu (beyaz plaka), yapay zekâ etiketi, kapanış kartı (3 sn)
+    dzMarka(sc);
+    const logo = path.join(tmp, 'logo.png');
+    const logoUrl = /^https?:\/\//.test(String(sc.logo || '')) ? String(sc.logo) : `${ADMIN}/${sc.logo || 'ig/assets/hadidenize-logo.png'}`;
+    if (!await indirDosya(logoUrl, logo)) throw new Error('Logo indirilemedi');
+    const [lw, lh] = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', logo])).trim().split(',').map(Number);
+    const kh = Math.round(190 * lh / lw / 2) * 2, kutu = path.join(tmp, 'logo-kutu.png');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=white:s=218x${kh + 18}`, '-i', logo, '-filter_complex', `[1:v]scale=190:${kh}[l];[0:v][l]overlay=14:9`, '-frames:v', '1', kutu]);
+    const etiket = dzAsset(DZR.etiket), KART = 3, out = path.join(OUT, 'ugc.mp4');
+    const fc = [
+      `[2:v]format=rgba,colorchannelmixer=aa=0.94[lg]`, `[3:v]scale=440:-1,format=rgba[et]`,
+      `[0:v][lg]overlay=W-w-28:34[v1]`, `[v1][et]overlay=28:40,${alt.join(',')},format=yuv420p,setsar=1[a]`,
+      `color=c=white:s=1080x1920:r=30:d=${KART}[kz]`, `[1:v]scale=520:-1[lg2]`,
+      `[kz][lg2]overlay=(W-w)/2:(H-h)/2-140,drawtext=fontfile=${F7}:textfile=${yaz('alan', sc.alan || 'otokiyas.tr')}:expansion=none:fontsize=72:fontcolor=${renk((sc.renk || {}).alan, '0x141518')}:x=(w-text_w)/2:y=h/2+40,`
+        + `drawtext=fontfile=${F5}:textfile=${yaz('link', 'link profilde')}:expansion=none:fontsize=42:fontcolor=${renk((sc.renk || {}).link, '0xFF4500')}:x=(w-text_w)/2:y=h/2+140,format=yuv420p,setsar=1[c]`,
+      `anullsrc=r=48000:cl=stereo,atrim=0:${KART}[cs]`, `[0:a]atrim=0:${dur.toFixed(2)},asetpts=PTS-STARTPTS[as]`,
+      `[a][as][c][cs]concat=n=2:v=1:a=1[v][au]`];
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', govde, '-i', logo, '-i', kutu, '-i', etiket, '-filter_complex', fc.join(';'), '-map', '[v]', '-map', '[au]', '-r', '30',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', ...A, '-movflags', '+faststart', out], { stdio: 'inherit' });
+    const kapak = path.join(OUT, 'kapak.jpg');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '0.6', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
+    log('Video:', out, sure(out).toFixed(1), 'sn,', (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
+    if (TEST) { log('UGC_TEST: yükleme atlandı'); return; }
+    await videoYukle(sc, out, kapak, ISTEK);
+    log('UGC tamam: içerik #' + sc.id);
+  } catch (e) {
+    if (ADMIN && !TEST && !(e instanceof EveBirak) && !agHatasi(e)) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    throw e;
+  }
+}
+
 async function denizUret(sc) {
   try { await denizUret1(sc); }
   catch (e) {
@@ -1735,7 +1895,7 @@ try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
-  if (['deniz', 'ege', 'klip', 'ugc'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
+  if (['deniz', 'ege', 'klip', 'ugc', 'ugc3'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
     P = Object.assign({}, PROFIL, sc0.site, { sel: Object.assign({}, sc0.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc0.site.outro || {}) });
     if (sc0.site.url) BASE_URL = String(sc0.site.url).replace(/\/+$/, '');
   }
@@ -1743,6 +1903,7 @@ try {
   if (sc0.tur === 'deniz') { await denizUret(sc0); process.exit(0); }
   if (sc0.tur === 'ege') { await egeUret(sc0); process.exit(0); }
   if (sc0.tur === 'ugc') { await ugcUret(sc0); process.exit(0); }
+  if (sc0.tur === 'ugc3') { await ugc3Uret(sc0); process.exit(0); }
   const sc = sc0;
   if (sc.site && typeof sc.site === 'object') {   // sitenin görünüm profili (panelden)
     P = Object.assign({}, PROFIL, sc.site, { sel: Object.assign({}, sc.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc.site.outro || {}) });

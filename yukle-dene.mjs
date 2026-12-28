@@ -40,6 +40,8 @@ if (process.env.UGC_ONIZLE === '1') {
   if (!j.ok || !j.video) { log('UGC önizleme:', JSON.stringify(j).slice(0, 300)); process.exit(j.ok ? 0 : 1); }
   log(`UGC önizleme: #${j.video.id} ${j.video.baslik} · özellikler: ${(j.video.ozellikler || []).join(', ')}`);
   j.video.cumleler.forEach((c, i) => log(`CÜMLE ${i + 1} (${c.split(/\s+/).filter(Boolean).length} kelime): ${c}`));
+  (j.video.orta || []).forEach((c, i) => log(`ORTA ${i + 1}. sayfa (${c.split(/\s+/).filter(Boolean).length} kelime): ${c}`));
+  (j.video.sayfalar || []).forEach((s, i) => log(`SAYFA ${i + 1}: ${s}`));
   j.video.klipler.forEach((k, i) => log(`PROMPT ${i + 1}: ${String(k).replace(/\n/g, ' ⏎ ')}`));
   process.exit(0);
 }
