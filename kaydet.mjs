@@ -1190,6 +1190,22 @@ function konusmaAraligi(file) {
   return { a, b: Math.min(b, a + 8.5) };   // Veo klibi 8 sn; konuşma baştan sona dolu
 }
 
+/** Metindeki konuşmanın klipteki aralığı (faster-whisper kelime zamanları; ücretsiz, bir kez kurulur). Veo cümle bitince uydurma
+ *  kelimeler ekleyebiliyor: metnin son kelimesinden sonrası kesilir. Olmazsa null (sessizlik kırpması kullanılır). */
+function sozAraligi(file, metin) {
+  const py = path.join(os.homedir(), '.cache', 'hd-whisper', 'bin', 'python');
+  try {
+    if (!fs.existsSync(py)) {
+      log('Konuşma tanıma (faster-whisper) kuruluyor…');
+      execFileSync('bash', ['-c', `python3 -m venv "${path.dirname(path.dirname(py))}" && "${py}" -m pip install -q faster-whisper`], { stdio: 'inherit', timeout: 15 * 60000 });
+    }
+    const j = JSON.parse(String(execFileSync(py, [new URL('./deniz/sozkes.py', import.meta.url).pathname, file, String(metin)],
+      { timeout: 10 * 60000, env: { ...process.env, HF_HOME: path.join(os.homedir(), '.cache', 'hd-whisper', 'hf') } })).trim().split('\n').pop());
+    log('  duyulan:', j.duyulan);
+    return j.eslesti ? { a: j.a, b: j.b } : null;
+  } catch (e) { log('  konuşma tanıma olmadı:', String(e.message || e).slice(0, 200)); return null; }
+}
+
 /** "UGC canlandırma": Gemini klipleri (yardımcıdan) + sayfanın ekran kaydı → üstte klipler, altta telefon; logo, altyazı, kapanış kartı */
 async function ugcUret(sc) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
@@ -1205,6 +1221,8 @@ async function ugcUret(sc) {
       const k = sc.klipler[i], f = path.join(tmp, `k${i}.mp4`);
       if (!await indirDosya(`${ADMIN}/${k.url}`, f)) throw new Error(`Klip ${i + 1} indirilemedi`);
       const r = konusmaAraligi(f), g = path.join(tmp, `p${i}.mp4`);
+      const sz = sozAraligi(f, k.soz || k.cumle);   // metnin dışındaki uydurma kelimeler kesilir
+      if (sz) { r.a = Math.max(r.a, sz.a - 0.12); r.b = Math.min(r.b, sz.b + 0.25); if (r.b - r.a < 1) { r.a = sz.a - 0.12; r.b = sz.b + 0.25; } }
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', r.a.toFixed(3), '-to', r.b.toFixed(3), '-i', f, '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1',
         '-af', 'aresample=48000,aformat=channel_layouts=stereo', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', g]);
       const d = Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', g])).trim());
