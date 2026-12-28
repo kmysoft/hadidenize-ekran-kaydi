@@ -1,0 +1,43 @@
+name: UGC v3 testi (yayına gitmez)
+# kaydet.mjs → ugcUret3'ü gerçek kliplerle DENIZ_TEST=1 modunda çalıştırır; video artifact olarak iner, kontrol kareleri demo-kontrol dalına.
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+      - run: if command -v google-chrome >/dev/null; then echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"; else npx playwright install chromium; fi
+      - name: Test senaryosu
+        run: |
+          cat > /tmp/ugc-test.json <<'J'
+          {"tur":"ugc","id":0,"t":"test","title":"TEST v3","tip":"ozellik","path":"/bugun-yuzmeye-uygun-plajlar/tr","steps":[],
+           "klipler":[{"url":"ig/uploads/ugc/u261228mert01/1.mp4","cumle":"Yazın hangi plaja gideceğini seçmek zor mu? hadi denize nokta com Türkiye plajlarını tek yerde topluyor, hemen bakabilirsin."},
+                      {"url":"ig/uploads/ugc/u261228mert01/3.mp4","cumle":"Tatil planla kısmında kiminle gideceğini, kaç gün kalacağını seçiyorsun. Yapay zekâ sana gün gün plaj rotası çıkarıyor."},
+                      {"url":"ig/uploads/ugc/u261228mert01/4.mp4","cumle":"Kısacası plajı seçmek de planı yapmak da tek sitede. Adı hadi denize nokta com. Link profilde."}],
+           "sayfalar":[{"yol":"/bugun-yuzmeye-uygun-plajlar/tr","yazi":"Bugün yüzmeye uygun plajlar"},{"yol":"/tatil-planla/tr","yazi":"Tatil planla"}],
+           "logo":"ig/assets/hadidenize-logo.png","alan":"hadidenize.com","etiket":"Yapay zekâ ile oluşturulmuş canlandırma","sure":26,"hook":"","ozel":true}
+          J
+      - name: ugcUret3 (test modu)
+        run: node kaydet.mjs
+        env:
+          HD_TOKEN: ${{ secrets.HD_TOKEN }}
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+          DENIZ_SC: /tmp/ugc-test.json
+          DENIZ_TEST: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ugc-v3-test, path: out/ugc.mp4, retention-days: 3 }
+      - name: Kontrol kareleri
+        if: always()
+        run: |
+          mkdir -p kontrol && D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/ugc.mp4); echo $D > kontrol/sure.txt
+          for p in 3 15 30 45 60 75 88 97; do t=$(python3 -c "print(round($D*$p/100,2))"); ffmpeg -y -v error -ss $t -i out/ugc.mp4 -frames:v 1 -vf scale=360:-1 kontrol/k$p.jpg; done
+          git config user.name runner; git config user.email runner@localhost
+          git checkout -q -B demo-kontrol && git add -f kontrol && git commit -qm kontrol && git push -qf origin demo-kontrol
