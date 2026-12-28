@@ -18,6 +18,21 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+// örnek veri denetimi: UGC kayıt tarayıcısı örnek servis/ilan görüyor mu, normal ziyaretçi görmüyor mu
+if (process.env.DEMO_DENE === '1') {
+  const SITE = 'https://otokiyas.tr', UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const al = async (yol, ua) => { const r = await fetch(SITE + yol, { headers: { 'User-Agent': ua, 'Accept-Language': 'tr-TR' }, signal: AbortSignal.timeout(60000) }); return [r.status, await r.text()]; };
+  for (const [ad, ua] of [['UGC', UA + ' otokiyas-kayit otokiyas-ugc'], ['normal', UA], ['Kaan', UA + ' otokiyas-kayit']]) {
+    const [s1, h1] = await al('/servisler', ua);
+    const [s2, h2] = await al('/api/ugc-demo-ilan.php?gunun=1&adet=4', ua);
+    const [s3, h3] = await al('/', ua);
+    let j = {}; try { j = JSON.parse(h2); } catch {}
+    log(`${ad}: /servisler HTTP ${s1}, "Örnek" ${(h1.match(/Örnek /g) || []).length} kez · ana sayfa HTTP ${s3}, ilan sarmalayıcı ${h3.includes('ugc-demo-ilan') ? 'VAR' : 'yok'} · örnek ilan API HTTP ${s2}, ${(j.ilanlar || []).length} ilan`);
+    (j.ilanlar || []).slice(0, 4).forEach(a => log(`   ${a.baslik} · ${a.km} km · ${a.fiyat} TL · ${a.piyasa} · ${a.galeri} · foto ${a.foto ? 'var' : 'yok'}`));
+    const sv = [...h1.matchAll(/Örnek [A-ZÇĞİÖŞÜa-zçğıöşü ]{3,30}/g)].map(m => m[0].trim()); if (sv.length) log('   servisler:', [...new Set(sv)].slice(0, 6).join(' | '));
+  }
+  process.exit(0);
+}
 // önizleme: sıradaki UGC videosunun klip senaryosu
 if (process.env.UGC_ONIZLE === '1') {
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_onizle`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(200000) });
