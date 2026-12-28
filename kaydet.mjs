@@ -1187,7 +1187,7 @@ function konusmaAraligi(file) {
   if (bas.length && (son.length < bas.length || son[son.length - 1] >= sure - 0.05)) b = bas[bas.length - 1];
   a = Math.max(0, a - 0.08); b = Math.min(sure, b + 0.15);
   if (b - a < 0.8) { a = 0; b = sure; }
-  return { a, b: Math.min(b, a + 7) };
+  return { a, b: Math.min(b, a + 8.5) };   // Veo klibi 8 sn; konuşma baştan sona dolu
 }
 
 /** "UGC canlandırma": Gemini klipleri (yardımcıdan) + sayfanın ekran kaydı → üstte klipler, altta telefon; logo, altyazı, kapanış kartı */
@@ -1215,8 +1215,8 @@ async function ugcUret(sc) {
     const yuz = path.join(tmp, 'klipler.mp4');   // OUT kayıt başında silinir: ara dosyalar tmp'de
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', yuz]);
     let dur = par.reduce((t, p) => t + p.dur, 0);
-    if (dur > 22.5) {   // toplam 20–25 sn: uzunsa en fazla 1,12 kat hızlandır (ses perdesi korunur)
-      const hz = Math.min(1.12, dur / 22.5), h2 = path.join(tmp, 'klipler-hizli.mp4');
+    if (dur > 32) {   // 4 klip × ~8 sn dolu konuşma; çok uzarsa en fazla 1,08 kat hızlandır (ses perdesi korunur)
+      const hz = Math.min(1.08, dur / 32), h2 = path.join(tmp, 'klipler-hizli.mp4');
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', yuz, '-filter_complex', `[0:v]setpts=PTS/${hz.toFixed(4)},fps=30[v];[0:a]atempo=${hz.toFixed(4)}[a]`, '-map', '[v]', '-map', '[a]',
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', h2]);
       fs.renameSync(h2, yuz); par.forEach(p => { p.dur /= hz; }); dur /= hz;
