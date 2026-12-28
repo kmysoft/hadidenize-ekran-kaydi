@@ -18,6 +18,16 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+// önizleme: sıradaki UGC videosunun klip senaryosu
+if (process.env.UGC_ONIZLE === '1') {
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_onizle`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(200000) });
+  const j = await r.json().catch(async () => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok || !j.video) { log('UGC önizleme:', JSON.stringify(j).slice(0, 300)); process.exit(j.ok ? 0 : 1); }
+  log(`UGC önizleme: #${j.video.id} ${j.video.baslik} · özellikler: ${(j.video.ozellikler || []).join(', ')}`);
+  j.video.cumleler.forEach((c, i) => log(`CÜMLE ${i + 1} (${c.split(/\s+/).filter(Boolean).length} kelime): ${c}`));
+  j.video.klipler.forEach((k, i) => log(`PROMPT ${i + 1}: ${k}`));
+  process.exit(0);
+}
 // kurtarma: yüklenemeyen hazır videoyu (dene-art) durum.json'daki içeriğe yükle (X-Token'lı kayit-api ?islem=uret yolu)
 if (process.env.KURTAR === '1') {
   const ki = String(process.env.KURTAR_ICERIK || '').trim();

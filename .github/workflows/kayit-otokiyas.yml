@@ -27,6 +27,10 @@ on:
       kurtar_icerik:
         description: 'İçerik: kaan ya da ugc (onay örneği) ya da içerik numarası'
         required: false
+      ugc_onizle:
+        description: 'Sıradaki UGC videosunun klip senaryosunu günlüğe yaz (yukle_dene ile)'
+        type: boolean
+        default: false
 jobs:
   dene:
     if: ${{ inputs.yukle_dene }}
@@ -61,6 +65,7 @@ jobs:
         env:
           KURTAR: ${{ inputs.kurtar_run && '1' || '' }}
           KURTAR_ICERIK: ${{ inputs.kurtar_icerik }}
+          UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
   kayit:
