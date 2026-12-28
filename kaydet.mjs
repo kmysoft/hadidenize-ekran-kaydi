@@ -1446,15 +1446,18 @@ async function klipUret(sc) {
       parts.push({ t, dur: d, text: String(k.metin || '') }); t += d; liste.push(`file '${kes}'`);
     }
     if (!parts.length) throw new Error('Klip yok');
-    // toplam 20-25 sn: uzunsa kliplerin sonundan eşit kırp
+    // toplam 20-25 sn: uzunsa kelime kesilmesin diye kırpmak yerine en çok %12 hızlandır (sığmazsa video biraz uzun kalır)
     const maxS = Number(sc.sure_max || 25);
     if (t > maxS) {
-      const k = maxS / t; t = 0; liste.length = 0;
+      const k = Math.min(1.12, t / maxS); t = 0; liste.length = 0;
       for (const [i, p] of parts.entries()) {
-        const kes = path.join(kd, `k${i}.mp4`), kis = path.join(kd, `s${i}.mp4`), d = p.dur * k;
-        execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', kes, '-t', d.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', kis]);
+        const kes = path.join(kd, `k${i}.mp4`), kis = path.join(kd, `s${i}.mp4`);
+        execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', kes, '-filter_complex', `[0:v]setpts=PTS/${k.toFixed(4)}[v];[0:a]atempo=${k.toFixed(4)}[a]`, '-map', '[v]', '-map', '[a]',
+          '-r', '30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', kis]);
+        const d = Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', kis])).trim()) || p.dur / k;
         p.t = t; p.dur = d; t += d; liste.push(`file '${kis}'`);
       }
+      log(`Klipler ${((k - 1) * 100).toFixed(0)}% hızlandırıldı: ${t.toFixed(1)} sn`);
     }
     if (t < Number(sc.sure_min || 20)) log(`Not: klipler kısa (${t.toFixed(1)} sn); kapanış kartıyla birlikte yayımlanacak`);
     fs.writeFileSync(path.join(kd, 'liste.txt'), liste.join('\n'));
