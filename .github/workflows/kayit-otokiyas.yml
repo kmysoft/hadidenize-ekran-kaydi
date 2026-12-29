@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - if: ${{ inputs.dene_bulut }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       # yüklenemeyen gerçek bir Kaan videosu (önceki çalışmanın çıktısı) aynı isteklerle denensin
       - uses: actions/download-artifact@v4
         continue-on-error: true
