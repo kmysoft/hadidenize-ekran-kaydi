@@ -13,6 +13,10 @@ on:
         description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
         type: boolean
         default: false
+      sayfa_yollar:
+        description: 'Sayfa denetimi: virgülle ayrılmış site yolları (salt okuma)'
+        type: string
+        default: ''
       dene_bulut:
         description: 'Deneme yüklemesi bulut runnerdan (GitHub sunucusu) yapılsın'
         type: boolean
@@ -87,6 +91,8 @@ jobs:
           KURTAR: ${{ inputs.kurtar_run && '1' || '' }}
           KURTAR_ICERIK: ${{ inputs.kurtar_icerik }}
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
+          SAYFA_DENE: ${{ inputs.sayfa_yollar && '1' || '' }}
+          SAYFA_YOLLAR: ${{ inputs.sayfa_yollar }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
   # dene_bulut testi: bulut makinesi sunucuya bağlanamazsa ölçüm hemen ev bilgisayarında yapılır (kayit → ev devrinin aynısı)
@@ -104,6 +110,8 @@ jobs:
         run: node yukle-dene.mjs
         env:
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
+          SAYFA_DENE: ${{ inputs.sayfa_yollar && '1' || '' }}
+          SAYFA_YOLLAR: ${{ inputs.sayfa_yollar }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
   kayit:
