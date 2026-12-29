@@ -13,6 +13,10 @@ on:
         description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
         type: boolean
         default: false
+      dene_bulut:
+        description: 'Deneme yüklemesi bulut runnerdan (GitHub sunucusu) yapılsın'
+        type: boolean
+        default: false
       yukle_dene:
         description: 'Kayıt yapma: evdeki bilgisayardan panele farklı boyutlarda deneme yüklemesi (teşhis)'
         type: boolean
@@ -34,7 +38,7 @@ on:
 jobs:
   dene:
     if: ${{ inputs.yukle_dene }}
-    runs-on: [self-hosted, ev]
+    runs-on: ${{ inputs.dene_bulut && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted","ev"]') }}
     timeout-minutes: 40
     permissions:
       actions: read
