@@ -18,6 +18,22 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+// sayfa denetimi: yeni/değişen site sayfaları açılıyor mu, başlıkları ne (salt okuma)
+if (process.env.SAYFA_DENE === '1') {
+  const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const yollar = String(process.env.SAYFA_YOLLAR || '').split(',').map(s => s.trim()).filter(Boolean);
+  for (const y of yollar) {
+    try {
+      const r = await fetch('https://otokiyas.tr' + y, { headers: { 'User-Agent': UA, 'Accept-Language': 'tr-TR' }, redirect: 'manual', signal: AbortSignal.timeout(60000) });
+      const t = await r.text();
+      const bas = (t.match(/<title>([^<]*)<\/title>/i) || [])[1] || '';
+      const ac = (t.match(/<meta name="description" content="([^"]*)"/i) || [])[1] || '';
+      const ek = ['hangi rakibiyle', 'hakkında yazılar', 'Yazıda geçen araçlar', 'Kısa cevap', 'karsilastirmalar/', '<loc>'].map(k => `${k}:${t.split(k).length - 1}`).join(' ');
+      log(`${y} → HTTP ${r.status}${r.headers.get('location') ? ' → ' + r.headers.get('location') : ''} · ${t.length} bayt\n    başlık: ${bas.trim()}\n    açıklama: ${ac.slice(0, 170)}\n    ${ek}`);
+    } catch (e) { log(`${y} → hata: ${e.message}`); }
+  }
+  process.exit(0);
+}
 // önizleme: sıradaki UGC videosunun klip senaryosu
 if (process.env.UGC_ONIZLE === '1') {
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_onizle`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(200000) });
