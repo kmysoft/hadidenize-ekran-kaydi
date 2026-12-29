@@ -799,6 +799,26 @@ async function yerelAvatar(imgFile, voWav, parts, dur, parca) {
   const kv = path.join(sonDir, 'konusma.mp4');
   if (!fs.existsSync(kv)) throw new Error('SadTalker videosu oluşmadı');
   log('SadTalker bitti:', ((Date.now() - t0) / 60000).toFixed(1), 'dk');
+  // dudaklar sese birebir: Wav2Lip (ücretsiz) SadTalker yüzünün ağız bölgesini yeniden çizer; olmazsa SadTalker'ın hâli kalır
+  if (process.env.HD_WAV2LIP !== '0') {
+    const t1 = Date.now();
+    try {
+      const w = String(execFileSync('bash', [new URL('./deniz/wav2lip-kur.sh', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 30 * 60000 })).trim().split('\n').pop();
+      const kv2 = path.join(sonDir, 'konusma-w2l.mp4');
+      execFileSync(path.join(kok, 'venv/bin/python'), ['inference.py', '--checkpoint_path', 'checkpoints/wav2lip_gan.pth', '--face', kv, '--audio', wav, '--outfile', kv2,
+        '--pads', '0', '15', '0', '0', '--face_det_batch_size', '4', '--wav2lip_batch_size', '64'],
+        { cwd: w, stdio: ['ignore', 'ignore', 'pipe'], timeout: 90 * 60000, env: { ...process.env, OMP_NUM_THREADS: cek, MKL_NUM_THREADS: cek } });
+      const sure = f => Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f])).trim()) || 0;
+      const d1 = sure(kv), d2 = fs.existsSync(kv2) ? sure(kv2) : 0;
+      if (d2 > 0 && Math.abs(d2 - d1) < 0.5) {
+        // sesi ve süreyi SadTalker videosuyla aynı tut (yalnızca görüntü değişir)
+        const kv3 = path.join(sonDir, 'konusma-w2l2.mp4');
+        execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', kv2, '-i', kv, '-map', '0:v', '-map', '1:a?', '-t', d1.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-c:a', 'copy', kv3]);
+        fs.renameSync(kv3, kv);
+        log('Wav2Lip: dudaklar sese oturtuldu,', ((Date.now() - t1) / 60000).toFixed(1), 'dk');
+      } else log('Wav2Lip: süre tutmadı (', d1.toFixed(2), '/', d2.toFixed(2), 'sn), SadTalker hâli kullanılıyor');
+    } catch (e) { log('Wav2Lip olmadı, SadTalker hâli kullanılıyor:', String(e.stderr || e.message || e).replace(/\s+/g, ' ').slice(-300)); }
+  }
   if (parca) {
     fs.copyFileSync(kv, path.join(ara, `parca-${parca.k}.mp4`));
     fs.writeFileSync(path.join(ara, `parca-${parca.k}.json`), JSON.stringify({ dilim }));

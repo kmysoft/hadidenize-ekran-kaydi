@@ -195,6 +195,11 @@ jobs:
             ~/.cache/hd-rembg
             ~/.local/share/uv/python
           key: sadtalker-v3-${{ runner.os }}-${{ hashFiles('deniz/sadtalker-kur.sh', 'deniz/arka.py') }}
+      - name: Wav2Lip önbelleği (dudak senkronu)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hd-wav2lip
+          key: wav2lip-v1-${{ runner.os }}-${{ hashFiles('deniz/wav2lip-kur.sh') }}
       - name: Deniz'in yüzü (SadTalker)
         run: node kaydet.mjs
         env:
