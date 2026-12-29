@@ -1126,14 +1126,37 @@ async function falKlip(imgUrl, wav, ad, prompt) {
 
 /** Ege videosu: arka planda ekran kaydı (bulanık zemin üstünde büyük), kamerada olduğu aralıklarda Ege tam ekran;
  *  üstte "yapay zekâ gezgini" etiketi, altta altyazı. 1080x1920, 30 kare */
-function egeBirlestir(ekran, klipler, ses, dur, parts, out) {
+/** Arka plan slaytı: plaj fotoğrafları yavaşça yakınlaşıp yumuşak geçişle değişir (1080x1920, 30 fps, hafif karartılmış) → dosya ya da null */
+async function slaytArka(urls, dur, out) {
+  const resim = [];
+  for (const [i, u] of urls.slice(0, 6).entries()) {
+    const f = path.join(OUT, `slayt-${i}.img`);
+    if (await indirDosya(u, f).catch(() => false)) resim.push(f);
+  }
+  if (!resim.length) return null;
+  const X = 0.8, n = resim.length, her = Math.max(3, (dur + (n - 1) * X) / n), kare = Math.ceil(her * 30);
+  const args = ['-y', '-v', 'error']; resim.forEach(f => args.push('-loop', '1', '-t', her.toFixed(2), '-i', f));
+  const fc = resim.map((f, i) => `[${i}:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,`
+    + `zoompan=z='min(zoom+0.0007,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${kare}:s=1080x1920:fps=30,setsar=1,format=yuv420p,trim=0:${her.toFixed(2)},setpts=PTS-STARTPTS[s${i}]`);
+  let son = 's0', t = her - X;
+  for (let i = 1; i < n; i++) { fc.push(`[${son}][s${i}]xfade=transition=fade:duration=${X}:offset=${t.toFixed(2)}[x${i}]`); son = 'x' + i; t += her - X; }
+  fc.push(`[${son}]eq=brightness=-0.10:saturation=1.05,trim=0:${dur.toFixed(2)},setpts=PTS-STARTPTS[v]`);
+  execFileSync('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '[v]', '-t', dur.toFixed(2), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', out]);
+  log('Arka plan slaytı:', n, 'fotoğraf');
+  return out;
+}
+
+function egeBirlestir(ekran, klipler, ses, dur, parts, out, slayt = null) {
   const W = 1080, H = 1920, D = dur.toFixed(2);
   const F7 = dzAsset('Manrope-700.ttf'), F5 = dzAsset('Manrope-500.ttf');
   const yaz = (ad, t) => { const f = path.join(OUT, 'ege-' + ad + '.txt'); fs.writeFileSync(f, t); return f; };
   const args = ['-y', '-v', 'error', '-i', ekran, '-i', ses];
   klipler.forEach(k => args.push('-i', k.file));
+  if (slayt) args.push('-i', slayt);   // varsa arka planda plaj fotoğrafları kayar (bulanık ekran kaydı yerine)
+  const si = 2 + klipler.length;
   const fc = [`[0:v]fps=30,tpad=stop_mode=clone:stop_duration=${D},trim=0:${D},setpts=PTS-STARTPTS,split[e1][e2]`,
-    `[e1]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=28:3,eq=brightness=-0.12[bg]`,
+    slayt ? `[${si}:v]fps=30,tpad=stop_mode=clone:stop_duration=${D},trim=0:${D},setpts=PTS-STARTPTS[bg];[e1]nullsink`
+      : `[e1]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=28:3,eq=brightness=-0.12[bg]`,
     `[e2]scale=-2:${Math.round(H * 0.86)}:flags=lanczos[fg]`, `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[b0]`];
   let son = 'b0';
   klipler.forEach((k, i) => {
@@ -1200,7 +1223,8 @@ async function egeUret(sc) {
     }
     if (!klipler.length) throw new Error('Kling hiç video üretmedi (fal.ai bakiyesi ya da hata)');
     log('Kamera süresi (ücretli):', klipler.reduce((t, k) => t + k.b - k.a, 0).toFixed(1), 'sn');
-    const out = egeBirlestir(ekran, klipler, ses, rec.dur, parts, path.join(OUT, 'ege.mp4'));
+    const slayt = Array.isArray(sc.arkalar) && sc.arkalar.length ? await slaytArka(sc.arkalar, rec.dur, path.join(OUT, 'slayt.mp4')).catch(e => { log('Slayt olmadı:', e.message); return null; }) : null;
+    const out = egeBirlestir(ekran, klipler, ses, rec.dur, parts, path.join(OUT, 'ege.mp4'), slayt);
     const kapak = path.join(OUT, 'kapak.jpg');
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '0.8', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
     fs.writeFileSync(path.join(OUT, 'ege-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + (M.caption || ''));
