@@ -1212,7 +1212,9 @@ function konusmaAraligi(file) {
 
 /** Metindeki konuşmanın klipteki aralığı (faster-whisper kelime zamanları; ücretsiz, bir kez kurulur). Veo cümle bitince uydurma
  *  kelimeler ekleyebiliyor: metnin son kelimesinden sonrası kesilir. Olmazsa null (sessizlik kırpması kullanılır). */
+let sonDuyulan = null;   // son sozAraligi çağrısında duyulan konuşma (tanıma olmadıysa null)
 function sozAraligi(file, metin) {
+  sonDuyulan = null;
   const py = path.join(os.homedir(), '.cache', 'hd-whisper', 'bin', 'python');
   try {
     if (!fs.existsSync(py)) {
@@ -1221,7 +1223,7 @@ function sozAraligi(file, metin) {
     }
     const j = JSON.parse(String(execFileSync(py, [new URL('./deniz/sozkes.py', import.meta.url).pathname, file, String(metin)],
       { timeout: 10 * 60000, env: { ...process.env, HF_HOME: path.join(os.homedir(), '.cache', 'hd-whisper', 'hf') } })).trim().split('\n').pop());
-    log('  duyulan:', j.duyulan);
+    log('  duyulan:', j.duyulan); sonDuyulan = String(j.duyulan || '');
     return j.eslesti ? { a: j.a, b: j.b } : null;
   } catch (e) { log('  konuşma tanıma olmadı:', String(e.message || e).slice(0, 200)); return null; }
 }
@@ -1475,6 +1477,15 @@ async function ugc3Kayit(yol, sn, dosya, kd) {
   fs.rmSync(kd, { recursive: true, force: true });
 }
 
+/** Beklenen metnin kelimelerinden kaçı duyulanda var (Türkçe ekler için ilk 5 harf yeter) */
+function sozUyum(metin, duyulan) {
+  const n = w => w.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşüâîû]/g, '');
+  const b = String(metin).split(/\s+/).map(n).filter(w => w.length >= 3), d = String(duyulan).split(/\s+/).map(n).filter(Boolean);
+  const benzer = (x, y) => x === y || (Math.min(x.length, y.length, 5) >= 3 && x.slice(0, Math.min(x.length, y.length, 5)) === y.slice(0, Math.min(x.length, y.length, 5)));
+  const tutan = b.filter(w => d.some(x => benzer(w, x))).length;
+  return { oran: b.length ? tutan / b.length : 1, tutan, beklenen: b.length, duyulan: d.length };
+}
+
 async function ugc3Uret(sc) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   try {
@@ -1487,11 +1498,29 @@ async function ugc3Uret(sc) {
     const V = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30'], A = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
     const sure = f => Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f])).trim());
     // klipler: indir, uydurma/sessiz baş-son kes (faster-whisper + sessizlik), 1080x1920 30 kare, ses -14 LUFS
-    const par = [];
+    // önce her klip dinlenir: konuşma senaryodaki metinle tutmuyorsa (başka sitenin klibi, uydurma konuşma, sessiz klip) klip reddedilir,
+    // panel o klibi yeniden bekler (Gemini yardımcısı "eksik" görür), video üretilmez
+    const par = [], dinle = [], red = {};
     for (let i = 0; i < 3; i++) {
-      const k = sc.klipler[i], f = path.join(tmp, `k${i}.mp4`), g = path.join(tmp, `p${i}.mp4`);
+      const k = sc.klipler[i], f = path.join(tmp, `k${i}.mp4`);
       if (!await indirDosya(`${ADMIN}/${k.url}`, f)) throw new Error(`Klip ${i + 1} indirilemedi`);
-      const r = konusmaAraligi(f), sz = sozAraligi(f, k.soz || k.cumle);
+      const sz = sozAraligi(f, k.soz || k.cumle);
+      dinle.push({ f, sz });
+      if (sonDuyulan === null) { log(`Klip ${i + 1}: dinlenemedi, denetim atlandı`); continue; }
+      const u = sozUyum(k.soz || k.cumle, sonDuyulan);
+      log(`Klip ${i + 1} uyum: %${Math.round(u.oran * 100)} (${u.tutan}/${u.beklenen} kelime)`);
+      if (u.duyulan < 3 || u.oran < 0.45) red[String(i + 1)] = u.duyulan < 3 ? 'klipte konuşma yok' : `konuşma senaryoyla tutmuyor (%${Math.round(u.oran * 100)}); duyulan: ${sonDuyulan.slice(0, 160)}`;
+    }
+    if (Object.keys(red).length) {
+      const no = Object.keys(red);
+      log(`Klip ${no.join(', ')} reddedildi, yeniden üretilmesi için panele bildiriliyor; video üretilmedi`);
+      const yan = await api('klip_reddet', { method: 'POST', body: new URLSearchParams({ klipler: no.join(','), nedenler: JSON.stringify(red) }) }).then(r => r.json()).catch(() => null);
+      if (!yan || !yan.ok) throw new Error('Klip reddi panele bildirilemedi');
+      return;
+    }
+    for (let i = 0; i < 3; i++) {
+      const k = sc.klipler[i], { f, sz } = dinle[i], g = path.join(tmp, `p${i}.mp4`);
+      const r = konusmaAraligi(f);
       if (sz) { r.a = Math.max(r.a, sz.a - 0.12); r.b = Math.min(r.b, sz.b + 0.25); if (r.b - r.a < 1) { r.a = sz.a - 0.12; r.b = sz.b + 0.25; } }
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', r.a.toFixed(3), '-to', r.b.toFixed(3), '-i', f, '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1',
         '-af', 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11', ...V, ...A, g]);
