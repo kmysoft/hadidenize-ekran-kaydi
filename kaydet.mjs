@@ -743,7 +743,13 @@ function konusmaDilimleri(parts, dur) {
     if (l && a - l.b < 0.2 && l.b - l.a < 6) l.b = Math.max(l.b, b); else dilim.push({ a: l ? Math.max(a, l.b) : a, b });
   }
   if (!dilim.length) dilim.push({ a: 0, b: dur });
-  return dilim;
+  if (process.env.HD_DENIZ_SUSKU === 'foto') return dilim;
+  // susulan aralar da canlı olsun (göz kırpma, hafif baş hareketi, ağız kapalı): boşluklar sessiz dilim olarak doldurulur, en çok 6 sn'lik parçalar
+  const tam = []; let t = 0;
+  const bosluk = (a, b) => { for (let x = a; b - x > 0.05; x = Math.min(b, x + 6)) tam.push({ a: x, b: Math.min(b, x + 6), sus: true }); };
+  for (const d of dilim) { if (d.a - t > 0.05) bosluk(t, d.a); tam.push({ a: Math.max(d.a, t), b: d.b }); t = Math.max(t, d.b); }
+  if (dur - t > 0.05) bosluk(t, dur);
+  return tam;
 }
 /** Dilimleri N paralel işe dengeli böl (en uzundan başlayarak en boş işe) → her iş için dilim sıra numaraları */
 function dilimPaylari(dilim, n) {
@@ -838,13 +844,17 @@ function yuzBirlestir(img, dur, kumeler) {
   const girdi = ['-loop', '1', '-t', dur.toFixed(2), '-i', img];
   const fc = [`[0:v]fps=25,scale=${IW}:${IH},setsar=1,format=yuv420p[b0]`];
   let son = 'b0', n = 0;
+  // komşu dilim varsa o kenarda saydamlaşma yok (arada sabit fotoğraf görünmesin)
+  const hepsi = kumeler.flatMap(k => k.dilim);
+  const bitisik = (x, yer) => hepsi.some(e => Math.abs((yer === 'bas' ? e.b : e.a) - x) < 0.06);
   kumeler.filter(k => k.dilim.length).forEach((k, ki) => {
     girdi.push('-i', k.clip);
     fc.push(`[${ki + 1}:v]fps=25,scale=${IW}:${IH},setsar=1,format=yuva420p,split=${k.dilim.length}${k.dilim.map((d, i) => `[k${ki}_${i}]`).join('')}`);
     let o = 0;
     k.dilim.forEach((d, i) => {
       const L = d.b - d.a, f = Math.min(0.15, L / 4);
-      fc.push(`[k${ki}_${i}]trim=${o.toFixed(3)}:${(o + L).toFixed(3)},setpts=PTS-STARTPTS,fade=t=in:st=0:d=${f.toFixed(2)}:alpha=1,fade=t=out:st=${(L - f).toFixed(3)}:d=${f.toFixed(2)}:alpha=1,setpts=PTS+${d.a.toFixed(3)}/TB[p${n}]`,
+      const fin = bitisik(d.a, 'bas') ? '' : `,fade=t=in:st=0:d=${f.toFixed(2)}:alpha=1`, fout = bitisik(d.b, 'son') ? '' : `,fade=t=out:st=${(L - f).toFixed(3)}:d=${f.toFixed(2)}:alpha=1`;
+      fc.push(`[k${ki}_${i}]trim=${o.toFixed(3)}:${(o + L).toFixed(3)},setpts=PTS-STARTPTS${fin}${fout},setpts=PTS+${d.a.toFixed(3)}/TB[p${n}]`,
         `[${son}][p${n}]overlay=0:0:eof_action=pass[b${n + 1}]`);
       son = 'b' + (n + 1); n++; o += L;
     });
