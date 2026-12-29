@@ -61,6 +61,9 @@ globalThis.fetch = (u, o = {}) => _fetch(u, { ...o, headers: { 'User-Agent': TAR
 const AG_HATASI = /terminated|other side closed|UND_ERR|timed?[ _-]?out|timeout|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_CONNECTION|ERR_TIMED_OUT|ERR_NAME|fetch failed|socket hang up|One moment, please|bot koruması/i;
 const agHatasi = e => AG_HATASI.test(String(e && (e.message || e)) + ' ' + String(e && e.cause && e.cause.message || ''));
 class Erisilemedi extends Error {}
+// sunucu bu makineye kapıyı hiç açmıyor (Natro bulut IP'sini engelliyor): beklemek işe yaramaz, hemen çık → "ev" işi devralır
+const BAGLANTI_YOK = /UND_ERR_CONNECT_TIMEOUT|ConnectTimeoutError|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/;
+const baglantiYok = e => BAGLANTI_YOK.test([e && e.message, e && e.cause && e.cause.code, e && e.cause && e.cause.name, e && e.cause && e.cause.message].join(' '));
 class EveBirak extends Error {}   // bu iş GitHub makinesinde yapılmaz: hata yazmadan çık, "ev" işi devralır
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
@@ -986,7 +989,10 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
           if (j.ok && Number(j.boyut) === o + parca.length) gecti = true;
           else if (j.ok) { son = `boyut uyuşmadı (${j.boyut} ≠ ${o + parca.length})`; d = bekle.length; }   // baştan
           else son = String(j.error).slice(0, 160);
-        } catch (e) { son = String(e.cause?.code || e.message).slice(0, 160); }
+        } catch (e) {
+          if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor (' + String(e.cause?.code || e.message).slice(0, 80) + '); yükleme ev bilgisayarına bırakıldı');
+          son = String(e.cause?.code || e.message).slice(0, 160);
+        }
       }
       if (!gecti) { ok = false; log(`Parça ${n} gönderilemedi (${son}); ${tur}. tur bitti`); break; }
     }
@@ -1075,7 +1081,10 @@ async function videoYukle(sc, out, kapak, istek) {
       const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
       if (!j.ok) throw new Error(j.error);
       break;
-    } catch (e) { if (deneme === 3) throw new Error('Yükleme başarısız: ' + e.message); log('Yükleme hatası, tekrar:', e.message); await sleep(30000); }
+    } catch (e) {
+      if (baglantiYok(e) || e instanceof Erisilemedi) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor; yükleme ev bilgisayarına bırakıldı');
+      if (deneme === 3) throw new Error('Yükleme başarısız: ' + e.message); log('Yükleme hatası, tekrar:', e.message); await sleep(30000);
+    }
   }
   if (istek) { const f2 = new FormData(); f2.append('istek', istek); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
 }
@@ -1647,7 +1656,7 @@ async function indirDosya(url, file) {
 async function getir(url, init) {
   for (let i = 1; ; i++) {
     try { return await fetch(url, { signal: AbortSignal.timeout(120000), ...(init || {}) }); }
-    catch (e) { if (i >= 4 || !agHatasi(e)) throw e; log('İndirme hatası, tekrar denenecek:', e.message); await sleep(20000 * i); }
+    catch (e) { if (i >= 4 || !agHatasi(e) || baglantiYok(e)) throw e; log('İndirme hatası, tekrar denenecek:', e.message); await sleep(20000 * i); }
   }
 }
 async function denizUret1(sc) {

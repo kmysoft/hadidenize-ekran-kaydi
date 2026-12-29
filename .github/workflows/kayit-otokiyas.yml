@@ -38,6 +38,8 @@ on:
 jobs:
   dene:
     if: ${{ inputs.yukle_dene }}
+    outputs:
+      acik: ${{ steps.yokla.outputs.acik }}
     runs-on: ${{ inputs.dene_bulut && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted","ev"]') }}
     timeout-minutes: 40
     permissions:
@@ -45,13 +47,25 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Natro bulut IP'lerini zaman zaman tamamen engelliyor: bağlantı kurulamıyorsa burada uğraşma, iş başarıyla bitsin, "ev" işi hemen devralsın
+      - name: Sunucu bağlantı yoklaması
+        id: yokla
+        env:
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+        run: |
+          adr=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#/+$##')
+          rc=0; curl -sS -o /dev/null --connect-timeout 10 -m 20 "$adr/ig/uretim-api.php" 2>/dev/null || rc=$?
+          case "$rc" in 6|7|28|52|56) echo "acik=0" >> "$GITHUB_OUTPUT"; echo "::notice::Natro buluta kapalı, ev runner'a devrediliyor";;
+            *) echo "acik=1" >> "$GITHUB_OUTPUT"; echo "Sunucu açık (curl $rc)";; esac
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        uses: actions/setup-node@v5
         with:
           node-version: 22
-      - if: ${{ inputs.dene_bulut }}
+      - if: ${{ (inputs.dene_bulut) && steps.yokla.outputs.acik == '1' }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       # yüklenemeyen gerçek bir Kaan videosu (önceki çalışmanın çıktısı) aynı isteklerle denensin
-      - uses: actions/download-artifact@v4
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: ${{ inputs.kurtar_art || 'deniz-video-ev' }}
@@ -59,18 +73,36 @@ jobs:
           github-token: ${{ github.token }}
           path: dene-art
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.kurtar_run }}
+        if: ${{ (inputs.kurtar_run) && steps.yokla.outputs.acik == '1' }}
         continue-on-error: true
         with:
           name: deniz-ara
           run-id: ${{ inputs.kurtar_run }}
           github-token: ${{ github.token }}
           path: dene-ara
-      - name: Yükleme ölçümü
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: Yükleme ölçümü
         run: node yukle-dene.mjs
         env:
           KURTAR: ${{ inputs.kurtar_run && '1' || '' }}
           KURTAR_ICERIK: ${{ inputs.kurtar_icerik }}
+          UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
+          HD_TOKEN: ${{ secrets.OK_TOKEN }}
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+  # dene_bulut testi: bulut makinesi sunucuya bağlanamazsa ölçüm hemen ev bilgisayarında yapılır (kayit → ev devrinin aynısı)
+  dene-ev:
+    needs: dene
+    if: ${{ !cancelled() && inputs.yukle_dene && inputs.dene_bulut && needs.dene.outputs.acik != '1' }}
+    runs-on: [self-hosted, ev]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Yükleme ölçümü (evden)
+        run: node yukle-dene.mjs
+        env:
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
@@ -85,25 +117,43 @@ jobs:
       deniz: ${{ steps.kaydet.outputs.deniz }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Natro bulut IP'lerini zaman zaman tamamen engelliyor: bağlantı kurulamıyorsa burada uğraşma, iş başarıyla bitsin, "ev" işi hemen devralsın
+      - name: Sunucu bağlantı yoklaması
+        id: yokla
+        env:
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+        run: |
+          adr=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#/+$##')
+          rc=0; curl -sS -o /dev/null --connect-timeout 10 -m 20 "$adr/ig/uretim-api.php" 2>/dev/null || rc=$?
+          # yalnızca bağlantı düzeyindeki hatalar "kapalı" sayılır (6 ad çözülemedi, 7 bağlanılamadı, 28 zaman aşımı, 52/56 bağlantı kesildi);
+          # SSL ara sertifika eksikliği gibi hatalarda sunucu açıktır, kaydet.mjs kendi çözer
+          case "$rc" in 6|7|28|52|56) echo "acik=0" >> "$GITHUB_OUTPUT"; echo "::notice::Natro buluta kapalı, ev runner'a devrediliyor";;
+            *) echo "acik=1" >> "$GITHUB_OUTPUT"; echo "Sunucu açık (curl $rc)";; esac
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        run: npm install --no-audit --no-fund
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       # GitHub makinesindeki hazır Chrome kullanılır (her seferinde indirmek ~1-2 dk Actions süresi harcıyordu); yoksa Playwright'ınki kurulur
-      - name: Chrome
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: Chrome
         run: |
           if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; google-chrome --version; else npx playwright install --with-deps chromium; fi
-      - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
-      - name: Konuşma tanıma önbelleği (UGC klip kırpma)
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: Konuşma tanıma önbelleği (UGC klip kırpma)
         uses: actions/cache@v4
         with:
           path: ~/.cache/hd-whisper
           key: whisper-v1-${{ runner.os }}-${{ hashFiles('deniz/sozkes.py') }}
       # Sunucudaki SSL kurulumunda ara sertifika eksikse Node bağlanamıyor ("unable to verify the first certificate").
       # Chrome'un yaptığı gibi eksik ara sertifikayı sertifikadaki adresten indirip Node'a tanıtır.
-      - name: SSL ara sertifikası
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: SSL ara sertifikası
         env:
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
         run: |
@@ -117,7 +167,8 @@ jobs:
             openssl x509 -inform DER -in /tmp/ara.crt -out /tmp/ara.pem 2>/dev/null || cp /tmp/ara.crt /tmp/ara.pem
             echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"; echo "Ara sertifika eklendi: $aia"
           else echo "Ara sertifika alınamadı (sunucuya ulaşılamadı ya da gerek yok)"; fi
-      - name: Kaydet ve yükle
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: Kaydet ve yükle
         id: kaydet
         run: node kaydet.mjs
         env:
@@ -127,16 +178,17 @@ jobs:
           FAL_KEY: ${{ secrets.FAL_KEY }}
           ISTEK: ${{ inputs.istek }}
           SURE: 48
-      - id: son
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        id: son
         run: echo "tamam=1" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: steps.kaydet.outputs.deniz == '1'
+        if: ${{ (steps.kaydet.outputs.deniz == '1') && steps.yokla.outputs.acik == '1' }}
         with:
           name: deniz-ara
           path: out/deniz-ara/
           retention-days: 1
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ (always()) && steps.yokla.outputs.acik == '1' }}
         with:
           name: ekran-kaydi
           path: |
@@ -274,23 +326,41 @@ jobs:
       tamam: ${{ steps.son.outputs.tamam }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Natro bulut IP'lerini zaman zaman tamamen engelliyor: bağlantı kurulamıyorsa burada uğraşma, iş başarıyla bitsin, "ev" işi hemen devralsın
+      - name: Sunucu bağlantı yoklaması
+        id: yokla
+        env:
+          HD_ADMIN: ${{ secrets.OK_ADMIN }}
+        run: |
+          adr=$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ' | sed -E 's#/+$##')
+          rc=0; curl -sS -o /dev/null --connect-timeout 10 -m 20 "$adr/ig/uretim-api.php" 2>/dev/null || rc=$?
+          # yalnızca bağlantı düzeyindeki hatalar "kapalı" sayılır (6 ad çözülemedi, 7 bağlanılamadı, 28 zaman aşımı, 52/56 bağlantı kesildi);
+          # SSL ara sertifika eksikliği gibi hatalarda sunucu açıktır, kaydet.mjs kendi çözer
+          case "$rc" in 6|7|28|52|56) echo "acik=0" >> "$GITHUB_OUTPUT"; echo "::notice::Natro buluta kapalı, ev runner'a devrediliyor";;
+            *) echo "acik=1" >> "$GITHUB_OUTPUT"; echo "Sunucu açık (curl $rc)";; esac
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        run: npm install --no-audit --no-fund
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      - run: sudo apt-get install -y --no-install-recommends ffmpeg
-      - uses: actions/download-artifact@v4
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        uses: actions/download-artifact@v4
         with:
           name: deniz-ara
           path: out/deniz-ara
-      - uses: actions/download-artifact@v4
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        uses: actions/download-artifact@v4
         with:
           pattern: deniz-yuz-*
           merge-multiple: true
           path: out/deniz-ara
-      - name: SSL ara sertifikası
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: SSL ara sertifikası
         env:
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
         run: |
@@ -301,7 +371,8 @@ jobs:
             openssl x509 -inform DER -in /tmp/ara.crt -out /tmp/ara.pem 2>/dev/null || cp /tmp/ara.crt /tmp/ara.pem
             echo "NODE_EXTRA_CA_CERTS=/tmp/ara.pem" >> "$GITHUB_ENV"
           fi
-      - name: Birleştir ve yükle
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        name: Birleştir ve yükle
         run: node kaydet.mjs
         env:
           DENIZ_ASAMA: bitir
@@ -309,10 +380,11 @@ jobs:
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
           ISTEK: ${{ inputs.istek }}
-      - id: son
+      - if: ${{ steps.yokla.outputs.acik == '1' }}
+        id: son
         run: echo "tamam=1" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ (always()) && steps.yokla.outputs.acik == '1' }}
         with:
           name: deniz-video
           path: |
