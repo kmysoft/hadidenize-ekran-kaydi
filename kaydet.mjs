@@ -990,6 +990,8 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
       const parca = vbuf.subarray(o, o + CH);
       let gecti = false, son = '';
       for (let d = 0; d < bekle.length && !gecti; d++) {
+        // bulut makinesinde (GitHub) dosya sunucuya boş ulaşıyorsa beklemek işe yaramıyor (Natro gövdeyi bozuyor): hemen bırak, "ev" işi yüklesin
+        if (d >= 1 && process.env.RUNNER_ENVIRONMENT === 'github-hosted' && /Parça alınamadı/.test(son)) throw new Erisilemedi('Bulut makinesinden dosya sunucuya ulaşmıyor; yükleme ev bilgisayarına bırakıldı');
         if (bekle[d]) { log(`Parça ${n} geçmedi (${son}); ${bekle[d]} sn bekleniyor`); await sleep(bekle[d] * 1000); }
         try {
           const f = new FormData(); f.append('n', String(n));
