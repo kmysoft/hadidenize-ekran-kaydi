@@ -38,7 +38,7 @@ if (process.env.SAYFA_DENE === '1') {
 if (process.env.UGC_ONIZLE === '1') {
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_onizle`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(200000) });
   const j = await r.json().catch(async () => ({ ok: false, error: 'HTTP ' + r.status }));
-  if (!j.ok || !j.video) { log('UGC önizleme:', JSON.stringify(j).slice(0, 300)); process.exit(j.ok ? 0 : 1); }
+  if (!j.ok || !j.video) { log('UGC önizleme:', JSON.stringify(j).slice(0, 3000)); process.exit(j.ok ? 0 : 1); }
   log(`UGC önizleme: #${j.video.id} ${j.video.baslik} · özellikler: ${(j.video.ozellikler || []).join(', ')}`);
   if (j.tick) log('UGC planlama:', j.tick);
   if (j.video.eksik) log(`UGC sırada: #${j.video.id} · tarih ${j.video.tarih} · alınan [${(j.video.alinan || []).join(',')}] · eksik [${j.video.eksik.join(',')}]` + (Object.keys(j.video.reddedilen || {}).length ? ' · reddedilen: ' + JSON.stringify(j.video.reddedilen) : ''));
