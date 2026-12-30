@@ -40,6 +40,8 @@ if (process.env.UGC_ONIZLE === '1') {
   const j = await r.json().catch(async () => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok || !j.video) { log('UGC önizleme:', JSON.stringify(j).slice(0, 300)); process.exit(j.ok ? 0 : 1); }
   log(`UGC önizleme: #${j.video.id} ${j.video.baslik} · özellikler: ${(j.video.ozellikler || []).join(', ')}`);
+  if (j.tick) log('UGC planlama:', j.tick);
+  if (j.video.eksik) log(`UGC sırada: #${j.video.id} · tarih ${j.video.tarih} · alınan [${(j.video.alinan || []).join(',')}] · eksik [${j.video.eksik.join(',')}]` + (Object.keys(j.video.reddedilen || {}).length ? ' · reddedilen: ' + JSON.stringify(j.video.reddedilen) : ''));
   j.video.cumleler.forEach((c, i) => log(`CÜMLE ${i + 1} (${c.split(/\s+/).filter(Boolean).length} kelime): ${c}`));
   (j.video.orta || []).forEach((c, i) => log(`ORTA ${i + 1}. sayfa (${c.split(/\s+/).filter(Boolean).length} kelime): ${c}`));
   (j.video.sayfalar || []).forEach((s, i) => log(`SAYFA ${i + 1}: ${s}`));
