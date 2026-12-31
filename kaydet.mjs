@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
+import { parcaliYukle as parcaliYukleLib } from './yukle-lib.mjs';
+import { hizala } from './klip-dinle.mjs';
 
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = await import('playwright-core')); }
@@ -979,71 +981,10 @@ function denizBirlestir(ekran, yuz, ses, dur, out, el) {
   return out;
 }
 
-/** Küçük parçalarla yükleme (otokiyas). Sunucu tarafı idempotent: her parça kendi dosyasına yazılır, tekrar gelen üzerine yazılır;
- *  birleştirme ancak tüm parçalar gelince ve toplam SHA-256 tutarsa yapılır. Önce ham gövde (application/octet-stream) denenir —
- *  Natro zaman zaman multipart gövdeyi bozuyor (boundary boş, dosyalar boş) — ham yol da olmazsa multipart bir kez denenir.
- *  Her ağ çağrısının zaman aşımı var; tüm yükleme en çok 18 dakika sürer (iş 30 dakikada kesilmeden önce kendisi hata verir). */
+/** Küçük parçalarla yükleme (otokiyas): yukle-lib.mjs (test: node test/yukle-test.mjs) */
 async function parcaliYukle(sc, vbuf, kapak, sig) {
-  const { createHash } = await import('node:crypto');
-  const taban = `${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}`;
-  const SON = Date.now() + 18 * 60000;
-  const CH = Math.round(Number(process.env.YUKLE_PARCA_MB || 1.5) * 1048576);
-  const sha = createHash('sha256').update(vbuf).digest('hex');
-  const say = Math.ceil(vbuf.length / CH);
-  const bulut = process.env.RUNNER_ENVIRONMENT === 'github-hosted';
-  const cevap = async r => { const t = await r.text(); try { return JSON.parse(t); } catch { return { ok: false, error: `HTTP ${r.status}: ${t.slice(0, 120)}` }; } };
-  log(`Yükleme başladı: ${(vbuf.length / 1048576).toFixed(1)} MB, ${say} parça × ${(CH / 1048576).toFixed(1)} MB, sha256 ${sha.slice(0, 12)}…`);
-  const gonder = async (n, parca, yol) => {
-    if (yol === 'xor') return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}&x=90`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Buffer.from(parca.map(b => b ^ 90)), signal: AbortSignal.timeout(120000) }));
-    if (yol === 'ham') return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: parca, signal: AbortSignal.timeout(120000) }));
-    const f = new FormData(); f.append('n', String(n)); f.append('parca', new Blob([parca], { type: 'application/octet-stream' }), 'parca.bin');
-    return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}`, { method: 'POST', body: f, signal: AbortSignal.timeout(120000) }));
-  };
-  const bekle = [0, 30, 90, 240];
-  for (let n = 0; n < say; n++) {
-    const parca = vbuf.subarray(n * CH, (n + 1) * CH);
-    const psha = createHash('sha256').update(parca).digest('hex');
-    let gecti = false, son = '';
-    for (let d = 0; d < bekle.length && !gecti; d++) {
-      if (bekle[d]) {
-        if (Date.now() + bekle[d] * 1000 > SON) throw new Error(`Yükleme 18 dakikada tamamlanamadı (parça ${n}: ${son})`);
-        log(`Parça ${n} geçmedi (${son}); ${bekle[d]} sn bekleniyor`); await sleep(bekle[d] * 1000);
-      }
-      // önce XOR'lu ham gövde (koruma MP4 baytlarını görmez), sonra düz ham, sonra multipart; hepsi aynı parça dosyasına yazar (üzerine)
-      son = '';
-      for (const yol of ['xor', 'ham', 'multipart']) {
-        try {
-          const j = await gonder(n, parca, yol);
-          if (j.ok && Number(j.boyut) === parca.length && (!j.sha256 || j.sha256 === psha)) { gecti = true; break; }
-          son = (son ? son + ' | ' : '') + yol + ': ' + (j.ok ? `sunucuya ${j.boyut} bayt ulaştı, ${parca.length} bekleniyordu` : String(j.error || '').slice(0, 160));
-        } catch (e) {
-          if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor (' + String(e.cause?.code || e.message).slice(0, 80) + '); yükleme ev bilgisayarına bırakıldı');
-          son = (son ? son + ' | ' : '') + yol + ': ' + String(e.message + (e.cause ? ' (' + (e.cause.code || e.cause.message || '') + ')' : '')).slice(0, 160);
-        }
-      }
-      // bulut makinesinde iki yol da boş ulaşıyorsa beklemek işe yaramıyor: ev bilgisayarına bırak
-      if (!gecti && bulut && /alınamadı|boş/.test(son)) throw new Erisilemedi('Bulut makinesinden dosya sunucuya ulaşmıyor; yükleme ev bilgisayarına bırakıldı');
-    }
-    if (!gecti) throw new Error(`Parça ${n} gönderilemedi: ${son}`);
-  }
-  log(`Parçalar gönderildi (${say}); kapak ve birleştirme isteniyor`);
-  try { await cevap(await fetch(`${taban}&islem=ham&ne=kapak`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fs.readFileSync(kapak), signal: AbortSignal.timeout(60000) })); }
-  catch (e) { log('Kapak gönderilemedi (video kapaksız yüklenir):', e.message); }
-  const alan = new URLSearchParams({ parcali: '1', parca_sayisi: String(say), sha256: sha, ext: 'mp4', audio: '1', sig });
-  for (let d = 1; d <= 3; d++) {
-    try {
-      const j = await cevap(await fetch(`${taban}&islem=yukle&${alan}`, { method: 'POST', body: alan, signal: AbortSignal.timeout(180000) }));
-      log('Panel cevabı:', j.ok ? (j.zaten_var ? 'bu içeriğin aynı videosu zaten var (başarı sayıldı)' : 'video kaydedildi') : String(j.error).slice(0, 200));
-      if (j.ok) { log('Video panele yüklendi (parçalı)'); return; }
-      if (/SHA-256|eksik/.test(String(j.error))) throw new Error('Birleştirme reddedildi: ' + j.error);
-    } catch (e) {
-      if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor; yükleme ev bilgisayarına bırakıldı');
-      if (/Birleştirme reddedildi/.test(e.message) || d === 3) throw e;
-      log('Birleştirme isteği olmadı, tekrar:', e.message);
-    }
-    await sleep(20000);
-  }
-  throw new Error('Birleştirme isteği 3 denemede de olmadı');
+  return parcaliYukleLib(sc, vbuf, kapak, sig, { admin: ADMIN, log, sleep, Erisilemedi, baglantiYok, bulut: process.env.RUNNER_ENVIRONMENT === 'github-hosted',
+    parcaMB: Number(process.env.YUKLE_PARCA_MB || 1.5) });
 }
 
 /** Hazır videoyu ve kapağını içeriğe yükler (uretim-api; olmazsa kayit-api, tarayıcı, parça parça) */
@@ -1545,6 +1486,21 @@ async function ugc3Kayit(yol, sn, dosya, kd) {
   fs.rmSync(kd, { recursive: true, force: true });
 }
 
+/** UGC klibini dinler (deniz/kelimeler.py) ve beklenen metinle hizalar (klip-dinle.mjs). Tanıma kurulamazsa/olmazsa null. */
+function klipDinle(file, metin) {
+  const py = path.join(os.homedir(), '.cache', 'hd-whisper', 'bin', 'python');
+  try {
+    if (!fs.existsSync(py)) {
+      log('Konuşma tanıma (faster-whisper) kuruluyor…');
+      execFileSync('bash', ['-c', `python3 -m venv "${path.dirname(path.dirname(py))}" && "${py}" -m pip install -q faster-whisper`], { stdio: 'inherit', timeout: 15 * 60000 });
+    }
+    const j = JSON.parse(String(execFileSync(py, [new URL('./deniz/kelimeler.py', import.meta.url).pathname, file, String(metin)],
+      { timeout: 10 * 60000, env: { ...process.env, HF_HOME: path.join(os.homedir(), '.cache', 'hd-whisper', 'hf') } })).trim().split('\n').pop());
+    log('  duyulan:', j.duyulan);
+    return { ...hizala(metin, j.kelimeler), duyulan: j.duyulan };
+  } catch (e) { log('  konuşma tanıma olmadı:', String(e.message || e).slice(0, 200)); return null; }
+}
+
 /** Beklenen metnin kelimelerinden kaçı duyulanda var (Türkçe ekler için ilk 5 harf yeter) */
 function sozUyum(metin, duyulan) {
   const n = w => w.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşüâîû]/g, '');
@@ -1572,12 +1528,12 @@ async function ugc3Uret(sc) {
     for (let i = 0; i < 3; i++) {
       const k = sc.klipler[i], f = path.join(tmp, `k${i}.mp4`);
       if (!await indirDosya(`${ADMIN}/${k.url}`, f)) throw new Error(`Klip ${i + 1} indirilemedi`);
-      const sz = sozAraligi(f, k.soz || k.cumle);
-      dinle.push({ f, sz });
-      if (sonDuyulan === null) { log(`Klip ${i + 1}: dinlenemedi, denetim atlandı`); continue; }
-      const u = sozUyum(k.soz || k.cumle, sonDuyulan);
-      log(`Klip ${i + 1} uyum: %${Math.round(u.oran * 100)} (${u.tutan}/${u.beklenen} kelime)`);
-      if (u.duyulan < 3 || u.oran < 0.45) red[String(i + 1)] = u.duyulan < 3 ? 'klipte konuşma yok' : `konuşma senaryoyla tutmuyor (%${Math.round(u.oran * 100)}); duyulan: ${sonDuyulan.slice(0, 160)}`;
+      // denetim (klip-dinle.mjs, test/dinle-test.mjs): beklenen metnin ilk tam eşleşmesinde kesilir; uyum %85 altı, %20'den fazla kelime ya da ardışık tekrar → red
+      const d = klipDinle(f, k.soz || k.cumle);
+      dinle.push({ f, d });
+      if (!d) { log(`Klip ${i + 1}: dinlenemedi, denetim atlandı`); continue; }
+      log(`Klip ${i + 1} uyum: %${Math.round(d.oran * 100)} (${d.tutan}/${d.beklenen} kelime, kesilen aralıkta ${d.aralikta} kelime)${d.karar === 'red' ? ' → RED: ' + d.neden : ''}`);
+      if (d.karar === 'red') red[String(i + 1)] = `${d.neden}; duyulan: ${String(d.duyulan).slice(0, 160)}`;
     }
     if (Object.keys(red).length) {
       const no = Object.keys(red);
@@ -1587,9 +1543,13 @@ async function ugc3Uret(sc) {
       return;
     }
     for (let i = 0; i < 3; i++) {
-      const k = sc.klipler[i], { f, sz } = dinle[i], g = path.join(tmp, `p${i}.mp4`);
+      const k = sc.klipler[i], { f, d } = dinle[i], g = path.join(tmp, `p${i}.mp4`);
       const r = konusmaAraligi(f);
-      if (sz) { r.a = Math.max(r.a, sz.a - 0.12); r.b = Math.min(r.b, sz.b + 0.25); if (r.b - r.a < 1) { r.a = sz.a - 0.12; r.b = sz.b + 0.25; } }
+      if (d && d.a !== null && d.b !== null) {   // beklenen metnin ilk tam eşleşmesinin sonundan kes; sonraki (tekrar/uydurma) kelimenin başına taşma
+        const bitis = Math.min(d.b + 0.25, d.sonraki !== null ? d.sonraki - 0.04 : Infinity);
+        r.a = Math.max(r.a, d.a - 0.12); r.b = Math.min(r.b, bitis);
+        if (r.b - r.a < 1) { r.a = Math.max(0, d.a - 0.12); r.b = bitis; }
+      }
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', r.a.toFixed(3), '-to', r.b.toFixed(3), '-i', f, '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1',
         '-af', 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11', ...V, ...A, g]);
       par.push({ file: g, dur: sure(g), text: k.cumle });
