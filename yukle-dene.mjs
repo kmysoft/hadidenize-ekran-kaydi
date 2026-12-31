@@ -18,6 +18,30 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+// video denetimi: UGC/Kaan hazır videolarının süresi (tekrarlanan parçalı yükleme videoyu uzatır) + istenirse bir içeriği yeniden birleştir
+if (process.env.VIDEO_DENETIM === '1' || process.env.YENIDEN_BIRLESTIR) {
+  const { execFileSync } = await import('node:child_process');
+  const api = async (q) => { const r = await fetch(`${ADMIN}/ig/kayit-api.php?${q}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) }); return r.json(); };
+  for (const id of String(process.env.YENIDEN_BIRLESTIR || '').split(',').map(x => x.trim()).filter(Boolean)) {
+    const j = await api(`islem=yeniden_birlestir&id=${encodeURIComponent(id)}`);
+    log(`Yeniden birleştir #${id}:`, j.ok ? `${j.durum}; klipler [${(j.klipler || []).join(',')}]; Instagram'da paylaşıldı mı: ${j.paylasildi ? 'EVET ' + (j.ig || '') : 'hayır'}` : j.error);
+  }
+  if (process.env.VIDEO_DENETIM === '1') {
+    const j = await api('islem=video_liste');
+    if (!j.ok) { log('Video listesi alınamadı:', j.error); process.exit(1); }
+    const sinir = { ugc: 46, kaan: 62 };
+    let uzun = 0;
+    for (const v of j.videolar) {
+      let sn = null;
+      try { sn = Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', v.url], { timeout: 60000 })).trim()); } catch (e) { sn = null; }
+      const fazla = sn !== null && sn > sinir[v.tur];
+      if (fazla) uzun++;
+      log(`${fazla ? 'UZUN ' : '     '}#${v.id} ${v.tur} ${sn === null ? '?' : sn.toFixed(1) + ' sn'} · ${v.tarih} · ${v.status}${v.pub ? '/' + v.pub : ''} · ${v.baslik}${v.ig ? ' · ' + v.ig : ''}`);
+    }
+    log(`Denetlenen video: ${j.videolar.length}, beklenenden uzun: ${uzun} (sınır UGC ${sinir.ugc} sn, Kaan ${sinir.kaan} sn)`);
+  }
+  process.exit(0);
+}
 // sayfa denetimi: yeni/değişen site sayfaları açılıyor mu, başlıkları ne (salt okuma)
 if (process.env.SAYFA_DENE === '1') {
   const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';

@@ -13,6 +13,14 @@ on:
         description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
         type: boolean
         default: false
+      video_denetim:
+        description: 'UGC/Kaan videolarının süresini denetle (tekrar eden video)'
+        type: boolean
+        default: false
+      yeniden_birlestir:
+        description: 'Bozuk videoyu silip yeniden birleştir: içerik numaraları, virgülle'
+        type: string
+        default: ''
       sayfa_yollar:
         description: 'Sayfa denetimi: virgülle ayrılmış site yolları (salt okuma)'
         type: string
@@ -92,6 +100,8 @@ jobs:
           KURTAR_ICERIK: ${{ inputs.kurtar_icerik }}
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
           SAYFA_DENE: ${{ inputs.sayfa_yollar && '1' || '' }}
+          VIDEO_DENETIM: ${{ inputs.video_denetim && '1' || '' }}
+          YENIDEN_BIRLESTIR: ${{ inputs.yeniden_birlestir }}
           SAYFA_YOLLAR: ${{ inputs.sayfa_yollar }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}
@@ -111,6 +121,8 @@ jobs:
         env:
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
           SAYFA_DENE: ${{ inputs.sayfa_yollar && '1' || '' }}
+          VIDEO_DENETIM: ${{ inputs.video_denetim && '1' || '' }}
+          YENIDEN_BIRLESTIR: ${{ inputs.yeniden_birlestir }}
           SAYFA_YOLLAR: ${{ inputs.sayfa_yollar }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
           HD_ADMIN: ${{ secrets.OK_ADMIN }}

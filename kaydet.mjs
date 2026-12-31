@@ -386,7 +386,7 @@ async function record(sc) {
 
   await page.evaluate(() => { window.__hdx.cap(''); document.querySelectorAll('.hdx-hl').forEach(n => n.classList.remove('hdx-hl')); });
   const O = P.outro;
-  if (kartsiz) { mark('Kapanış: sayfa ekranda, Deniz profildeki linke çağırıyor'); await sleep(2600); }
+  if (kartsiz) { mark('Kapanış: sayfa ekranda, anlatıcı profildeki linke çağırıyor'); await sleep(2600); }
   else {
     mark(`Kapanış kartı: ${O.k}, ${O.h}. ${O.p}`);
     await page.evaluate(o => window.__hdx.full(`<div class="k">${o.k}</div><div class="h">${o.h}</div><div class="s">${o.s}</div><div class="p">${o.p}</div>`),
@@ -861,7 +861,7 @@ function yuzBirlestir(img, dur, kumeler) {
   });
   execFileSync('ffmpeg', ['-y', '-v', 'error', ...girdi, '-filter_complex', fc.join(';'), '-map', `[${son}]`,
     '-t', dur.toFixed(2), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', out]);
-  log('Deniz yüz videosu hazır:', n, 'konuşma parçası');
+  log('Yüz videosu hazır:', n, 'konuşma parçası');
   return out;
 }
 
@@ -979,48 +979,68 @@ function denizBirlestir(ekran, yuz, ses, dur, out, el) {
   return out;
 }
 
-/** Küçük parçalarla yükleme (otokiyas): her parça doğrulanır (sunucudaki toplam boyut), reddedilirse beklenip tekrar denenir */
+/** Küçük parçalarla yükleme (otokiyas). Sunucu tarafı idempotent: her parça kendi dosyasına yazılır, tekrar gelen üzerine yazılır;
+ *  birleştirme ancak tüm parçalar gelince ve toplam SHA-256 tutarsa yapılır. Önce ham gövde (application/octet-stream) denenir —
+ *  Natro zaman zaman multipart gövdeyi bozuyor (boundary boş, dosyalar boş) — ham yol da olmazsa multipart bir kez denenir.
+ *  Her ağ çağrısının zaman aşımı var; tüm yükleme en çok 18 dakika sürer (iş 30 dakikada kesilmeden önce kendisi hata verir). */
 async function parcaliYukle(sc, vbuf, kapak, sig) {
-  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
-  let CH = Math.round(Number(process.env.YUKLE_PARCA_MB || 1.5) * 1048576);   // tur başarısız olursa yarıya iner
-  const bekle = [0, 60, 180, 420, 900];   // engel varsa kalkması için (sn)
-  for (let tur = 1; tur <= 3; tur++) {
-    let ok = true;
-    for (let n = 0, o = 0; o < vbuf.length; n++, o += CH) {
-      const parca = vbuf.subarray(o, o + CH);
-      let gecti = false, son = '';
-      for (let d = 0; d < bekle.length && !gecti; d++) {
-        // bulut makinesinde (GitHub) dosya sunucuya boş ulaşıyorsa beklemek işe yaramıyor (Natro gövdeyi bozuyor): hemen bırak, "ev" işi yüklesin
-        if (d >= 1 && process.env.RUNNER_ENVIRONMENT === 'github-hosted' && /Parça alınamadı/.test(son)) throw new Erisilemedi('Bulut makinesinden dosya sunucuya ulaşmıyor; yükleme ev bilgisayarına bırakıldı');
-        if (bekle[d]) { log(`Parça ${n} geçmedi (${son}); ${bekle[d]} sn bekleniyor`); await sleep(bekle[d] * 1000); }
+  const { createHash } = await import('node:crypto');
+  const taban = `${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}`;
+  const SON = Date.now() + 18 * 60000;
+  const CH = Math.round(Number(process.env.YUKLE_PARCA_MB || 1.5) * 1048576);
+  const sha = createHash('sha256').update(vbuf).digest('hex');
+  const say = Math.ceil(vbuf.length / CH);
+  const bulut = process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+  const cevap = async r => { const t = await r.text(); try { return JSON.parse(t); } catch { return { ok: false, error: `HTTP ${r.status}: ${t.slice(0, 120)}` }; } };
+  log(`Yükleme başladı: ${(vbuf.length / 1048576).toFixed(1)} MB, ${say} parça × ${(CH / 1048576).toFixed(1)} MB, sha256 ${sha.slice(0, 12)}…`);
+  const gonder = async (n, parca, yol) => {
+    if (yol === 'ham') return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: parca, signal: AbortSignal.timeout(120000) }));
+    const f = new FormData(); f.append('n', String(n)); f.append('parca', new Blob([parca], { type: 'application/octet-stream' }), 'parca.bin');
+    return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}`, { method: 'POST', body: f, signal: AbortSignal.timeout(120000) }));
+  };
+  const bekle = [0, 30, 90, 240];
+  for (let n = 0; n < say; n++) {
+    const parca = vbuf.subarray(n * CH, (n + 1) * CH);
+    const psha = createHash('sha256').update(parca).digest('hex');
+    let gecti = false, son = '';
+    for (let d = 0; d < bekle.length && !gecti; d++) {
+      if (bekle[d]) {
+        if (Date.now() + bekle[d] * 1000 > SON) throw new Error(`Yükleme 18 dakikada tamamlanamadı (parça ${n}: ${son})`);
+        log(`Parça ${n} geçmedi (${son}); ${bekle[d]} sn bekleniyor`); await sleep(bekle[d] * 1000);
+      }
+      for (const yol of ['ham', 'multipart']) {   // ham olmazsa multipart bir kez; ikisi de aynı dosyaya yazar (üzerine)
         try {
-          const f = new FormData(); f.append('n', String(n));
-          f.append('parca', new Blob([parca], { type: 'application/octet-stream' }), 'parca.bin');
-          const r = await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=parca`, { method: 'POST', body: f, signal: AbortSignal.timeout(180000) });
-          const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-          if (j.ok && Number(j.boyut) === o + parca.length) gecti = true;
-          else if (j.ok) { son = `boyut uyuşmadı (${j.boyut} ≠ ${o + parca.length})`; d = bekle.length; }   // baştan
-          else son = String(j.error).slice(0, 160);
+          const j = await gonder(n, parca, yol);
+          if (j.ok && Number(j.boyut) === parca.length && (!j.sha256 || j.sha256 === psha)) { gecti = true; break; }
+          son = j.ok ? `sunucuya ${j.boyut} bayt ulaştı, ${parca.length} bekleniyordu` : String(j.error || '').slice(0, 160);
         } catch (e) {
           if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor (' + String(e.cause?.code || e.message).slice(0, 80) + '); yükleme ev bilgisayarına bırakıldı');
           son = String(e.cause?.code || e.message).slice(0, 160);
         }
       }
-      if (!gecti) { ok = false; log(`Parça ${n} gönderilemedi (${son}); ${tur}. tur bitti`); break; }
+      // bulut makinesinde iki yol da boş ulaşıyorsa beklemek işe yaramıyor: ev bilgisayarına bırak
+      if (!gecti && bulut && /alınamadı|boş/.test(son)) throw new Erisilemedi('Bulut makinesinden dosya sunucuya ulaşmıyor; yükleme ev bilgisayarına bırakıldı');
     }
-    if (ok) {
-      log(`Video ${Math.ceil(vbuf.length / CH)} parça × ${(CH / 1048576).toFixed(1)} MB gönderildi`);
-      const fd = new FormData();
-      fd.append('kapak', new Blob([fs.readFileSync(kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
-      fd.append('parcali', '1'); fd.append('ext', 'mp4'); fd.append('audio', '1'); fd.append('sig', sig);
-      const r = await api('yukle', { method: 'POST', body: fd, signal: AbortSignal.timeout(180000) });
-      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-      if (j.ok) { log('Video panele yüklendi (parçalı)'); return; }
-      log('Birleştirme isteği olmadı:', String(j.error).slice(0, 200));
-    } else { CH = Math.max(262144, Math.floor(CH / 2)); log('Parça boyutu küçültüldü:', Math.round(CH / 1024), 'KB'); }
-    await sleep(300000);
+    if (!gecti) throw new Error(`Parça ${n} gönderilemedi: ${son}`);
   }
-  throw new Error('Parçalı yükleme 3 turda da tamamlanamadı');
+  log(`Parçalar gönderildi (${say}); kapak ve birleştirme isteniyor`);
+  try { await cevap(await fetch(`${taban}&islem=ham&ne=kapak`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fs.readFileSync(kapak), signal: AbortSignal.timeout(60000) })); }
+  catch (e) { log('Kapak gönderilemedi (video kapaksız yüklenir):', e.message); }
+  const alan = new URLSearchParams({ parcali: '1', parca_sayisi: String(say), sha256: sha, ext: 'mp4', audio: '1', sig });
+  for (let d = 1; d <= 3; d++) {
+    try {
+      const j = await cevap(await fetch(`${taban}&islem=yukle&${alan}`, { method: 'POST', body: alan, signal: AbortSignal.timeout(180000) }));
+      log('Panel cevabı:', j.ok ? (j.zaten_var ? 'bu içeriğin aynı videosu zaten var (başarı sayıldı)' : 'video kaydedildi') : String(j.error).slice(0, 200));
+      if (j.ok) { log('Video panele yüklendi (parçalı)'); return; }
+      if (/SHA-256|eksik/.test(String(j.error))) throw new Error('Birleştirme reddedildi: ' + j.error);
+    } catch (e) {
+      if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor; yükleme ev bilgisayarına bırakıldı');
+      if (/Birleştirme reddedildi/.test(e.message) || d === 3) throw e;
+      log('Birleştirme isteği olmadı, tekrar:', e.message);
+    }
+    await sleep(20000);
+  }
+  throw new Error('Birleştirme isteği 3 denemede de olmadı');
 }
 
 /** Hazır videoyu ve kapağını içeriğe yükler (uretim-api; olmazsa kayit-api, tarayıcı, parça parça) */
@@ -1031,7 +1051,7 @@ async function videoYukle(sc, out, kapak, istek) {
   const vbuf = fs.readFileSync(out);
   // otokiyas: sunucunun önündeki koruma büyük gövdeli isteği kesip IP'yi bir süre engelliyor (3,5 MB geçiyor, 7 MB+ kesiliyor);
   // bu yüzden büyük dosya hiç tek parça gönderilmez, en baştan küçük parçalarla gider
-  if (/otokiyas/.test(String(process.env.HD_SITE || '')) && vbuf.length > 2.5 * 1048576) {
+  if (/otokiyas/.test(String(process.env.HD_SITE || ''))) {   // otokiyas: her boyutta parçalı (sunucu parçaları ayrı dosyalarda tutar)
     await parcaliYukle(sc, vbuf, kapak, sig);
     if (istek) { const f2 = new FormData(); f2.append('istek', istek); await fetch(`${ADMIN}/ig/kayit-api.php?islem=bitti`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: f2 }).catch(() => {}); }
     return;
@@ -1709,7 +1729,7 @@ async function denizUret1(sc) {
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   dzMarka(sc);
   await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
-  log('Deniz anlatıyor:', sc.title, '·', sc.path);
+  log(/^\S+ anlatıyor:/.test(String(sc.title || '')) ? sc.title : 'Deniz anlatıyor: ' + sc.title, '·', sc.path);   // panel başlığı zaten önekliyse (Kaan) tekrar sarılmaz
   if (sc.ref_not) log('Not:', sc.ref_not);
   const rec = await record(sc);
   const ekran = encode(rec, 'ekran.mp4');
@@ -1921,10 +1941,10 @@ async function denizBitir(sc, ekran, yuz, ses, dur, el, parts, caption, istek, p
   const kapak = path.join(OUT, 'kapak.jpg');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '1.0', '-i', out, '-frames:v', '1', '-q:v', '3', kapak]);
   fs.writeFileSync(path.join(OUT, 'deniz-metin.txt'), parts.map(p => `${p.t.toFixed(1)} sn: ${p.text}`).join('\n') + '\n\n--- Açıklama ---\n' + caption);
-  log('Video:', out, (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
+  log('Birleştirme bitti. Video:', out, (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
   if (TEST) { log('DENIZ_TEST: yükleme atlandı'); return; }
   await videoYukle(sc, out, kapak, istek);
-  log('Deniz anlatıyor tamam: içerik #' + sc.id);
+  log((/^(\S+) anlatıyor:/.exec(String(sc.title || '')) || [, 'Deniz'])[1] + ' anlatıyor tamam: içerik #' + sc.id);
 }
 
 /** Deniz'in fotoğrafındaki arka planı plaj fotoğrafıyla değiştir (rembg, ücretsiz; bir kez kurulur) → sahne.png */
