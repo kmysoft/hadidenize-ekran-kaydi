@@ -18,6 +18,7 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ham gövde denetimi: octet-stream gövde sunucuya ulaşıyor mu (multipart'a karşı), hangi sunucu/PHP cevap veriyor
 if (process.env.HAM_DENE === '1') {
   const buf = Buffer.alloc(1572864, 7);
