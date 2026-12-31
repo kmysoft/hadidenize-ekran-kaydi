@@ -43,10 +43,10 @@ if (process.env.HAM_DENE === '1') {
 }
 // video denetimi: UGC/Kaan hazır videolarının süresi (tekrarlanan parçalı yükleme videoyu uzatır) + istenirse bir içeriği yeniden birleştir
 if (process.env.YAYIN_DURUM === '1') {   // paylaşım takvimi ve Instagram yayın durumu (salt okuma)
-  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yayin_durum`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yayin_durum&test=1&ileri=7`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) { log('Yayın durumu alınamadı:', j.error); process.exit(1); }
-  log('Şimdi:', j.simdi, '· ayar:', JSON.stringify(j.ayar).slice(0, 900));
+  log('Şimdi:', j.simdi, '· test:', j.test, '· ayar:', JSON.stringify(j.ayar).slice(0, 900));
   for (const x of j.icerik) log(`${x.tarih} #${x.slot} #${x.id} ${x.tur} · ${x.status} · video ${x.video ? 'var' : 'yok'}${x.uret ? ' · üretim ' + x.uret : ''}${x.uret_hata ? ' (' + x.uret_hata + ')' : ''} · yayın ${x.pub || '-'}${x.pub_at ? ' ' + x.pub_at : ''}${x.pub_hata ? ' (' + x.pub_hata + ')' : ''}${x.depo ? ' · depo' : ''} · ${x.baslik}`);
   process.exit(0);
 }
