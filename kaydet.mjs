@@ -994,6 +994,7 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
   const cevap = async r => { const t = await r.text(); try { return JSON.parse(t); } catch { return { ok: false, error: `HTTP ${r.status}: ${t.slice(0, 120)}` }; } };
   log(`Yükleme başladı: ${(vbuf.length / 1048576).toFixed(1)} MB, ${say} parça × ${(CH / 1048576).toFixed(1)} MB, sha256 ${sha.slice(0, 12)}…`);
   const gonder = async (n, parca, yol) => {
+    if (yol === 'xor') return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}&x=90`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Buffer.from(parca.map(b => b ^ 90)), signal: AbortSignal.timeout(120000) }));
     if (yol === 'ham') return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: parca, signal: AbortSignal.timeout(120000) }));
     const f = new FormData(); f.append('n', String(n)); f.append('parca', new Blob([parca], { type: 'application/octet-stream' }), 'parca.bin');
     return cevap(await fetch(`${taban}&islem=parca&n=${n}&boyut=${parca.length}`, { method: 'POST', body: f, signal: AbortSignal.timeout(120000) }));
@@ -1008,15 +1009,16 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
         if (Date.now() + bekle[d] * 1000 > SON) throw new Error(`Yükleme 18 dakikada tamamlanamadı (parça ${n}: ${son})`);
         log(`Parça ${n} geçmedi (${son}); ${bekle[d]} sn bekleniyor`); await sleep(bekle[d] * 1000);
       }
-      for (const yol of ['ham', 'multipart']) {   // ham olmazsa multipart bir kez; ikisi de aynı dosyaya yazar (üzerine)
-        if (yol === 'ham') son = '';
+      // önce XOR'lu ham gövde (koruma MP4 baytlarını görmez), sonra düz ham, sonra multipart; hepsi aynı parça dosyasına yazar (üzerine)
+      son = '';
+      for (const yol of ['xor', 'ham', 'multipart']) {
         try {
           const j = await gonder(n, parca, yol);
           if (j.ok && Number(j.boyut) === parca.length && (!j.sha256 || j.sha256 === psha)) { gecti = true; break; }
-          son = (son && yol === 'multipart' ? son + ' | ' : '') + yol + ': ' + (j.ok ? `sunucuya ${j.boyut} bayt ulaştı, ${parca.length} bekleniyordu` : String(j.error || '').slice(0, 160));
+          son = (son ? son + ' | ' : '') + yol + ': ' + (j.ok ? `sunucuya ${j.boyut} bayt ulaştı, ${parca.length} bekleniyordu` : String(j.error || '').slice(0, 160));
         } catch (e) {
           if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor (' + String(e.cause?.code || e.message).slice(0, 80) + '); yükleme ev bilgisayarına bırakıldı');
-          son = String(e.cause?.code || e.message).slice(0, 160);
+          son = (son ? son + ' | ' : '') + yol + ': ' + String(e.message + (e.cause ? ' (' + (e.cause.code || e.cause.message || '') + ')' : '')).slice(0, 160);
         }
       }
       // bulut makinesinde iki yol da boş ulaşıyorsa beklemek işe yaramıyor: ev bilgisayarına bırak
