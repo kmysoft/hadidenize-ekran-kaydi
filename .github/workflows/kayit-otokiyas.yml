@@ -13,6 +13,10 @@ on:
         description: 'GitHub makinesini atla, doğrudan evdeki bilgisayarda kaydet'
         type: boolean
         default: false
+      ham_dene:
+        description: 'Ham gövde ile multipart yüklemeyi karşılaştır (teşhis)'
+        type: boolean
+        default: false
       video_denetim:
         description: 'UGC/Kaan videolarının süresini denetle (tekrar eden video)'
         type: boolean
@@ -101,6 +105,7 @@ jobs:
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
           SAYFA_DENE: ${{ inputs.sayfa_yollar && '1' || '' }}
           VIDEO_DENETIM: ${{ inputs.video_denetim && '1' || '' }}
+          HAM_DENE: ${{ inputs.ham_dene && '1' || '' }}
           YENIDEN_BIRLESTIR: ${{ inputs.yeniden_birlestir }}
           SAYFA_YOLLAR: ${{ inputs.sayfa_yollar }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}
@@ -122,6 +127,7 @@ jobs:
           UGC_ONIZLE: ${{ inputs.ugc_onizle && '1' || '' }}
           SAYFA_DENE: ${{ inputs.sayfa_yollar && '1' || '' }}
           VIDEO_DENETIM: ${{ inputs.video_denetim && '1' || '' }}
+          HAM_DENE: ${{ inputs.ham_dene && '1' || '' }}
           YENIDEN_BIRLESTIR: ${{ inputs.yeniden_birlestir }}
           SAYFA_YOLLAR: ${{ inputs.sayfa_yollar }}
           HD_TOKEN: ${{ secrets.OK_TOKEN }}

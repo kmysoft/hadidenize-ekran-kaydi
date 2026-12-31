@@ -1009,10 +1009,11 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
         log(`Parça ${n} geçmedi (${son}); ${bekle[d]} sn bekleniyor`); await sleep(bekle[d] * 1000);
       }
       for (const yol of ['ham', 'multipart']) {   // ham olmazsa multipart bir kez; ikisi de aynı dosyaya yazar (üzerine)
+        if (yol === 'ham') son = '';
         try {
           const j = await gonder(n, parca, yol);
           if (j.ok && Number(j.boyut) === parca.length && (!j.sha256 || j.sha256 === psha)) { gecti = true; break; }
-          son = j.ok ? `sunucuya ${j.boyut} bayt ulaştı, ${parca.length} bekleniyordu` : String(j.error || '').slice(0, 160);
+          son = (son && yol === 'multipart' ? son + ' | ' : '') + yol + ': ' + (j.ok ? `sunucuya ${j.boyut} bayt ulaştı, ${parca.length} bekleniyordu` : String(j.error || '').slice(0, 160));
         } catch (e) {
           if (baglantiYok(e)) throw new Erisilemedi('Sunucuya bağlantı kurulamıyor (' + String(e.cause?.code || e.message).slice(0, 80) + '); yükleme ev bilgisayarına bırakıldı');
           son = String(e.cause?.code || e.message).slice(0, 160);

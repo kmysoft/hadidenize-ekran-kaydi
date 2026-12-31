@@ -18,6 +18,23 @@ async function istek(url, fd) {
 const dene = `${ADMIN}/ig/kayit-api.php?islem=dene`, uret = `${ADMIN}/ig/kayit-api.php?islem=uret&alt=yukle&id=0`;
 const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] of alanlar) v instanceof Buffer ? f.append(k, new Blob([v], { type: tip }), ad) : f.append(k, v); return f; };
 
+// ham gövde denetimi: octet-stream gövde sunucuya ulaşıyor mu (multipart'a karşı), hangi sunucu/PHP cevap veriyor
+if (process.env.HAM_DENE === '1') {
+  const buf = Buffer.alloc(1572864, 7);
+  for (let i = 1; i <= 6; i++) {
+    for (const yol of ['ham', 'multipart']) {
+      const t0 = Date.now();
+      try {
+        const init = yol === 'ham' ? { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/octet-stream' }, body: buf }
+          : (() => { const f = new FormData(); f.append('parca', new Blob([buf]), 'p.bin'); return { method: 'POST', headers: { 'X-Token': TOKEN }, body: f }; })();
+        const r = await fetch(`${ADMIN}/ig/uretim-api.php?islem=dene`, { ...init, signal: AbortSignal.timeout(60000) });
+        log(`${i}. ${yol}: HTTP ${r.status} (${((Date.now() - t0) / 1000).toFixed(1)} sn) ${(await r.text()).slice(0, 400)}`);
+      } catch (e) { log(`${i}. ${yol}: hata ${e.cause?.code || e.message}`); }
+    }
+    await sleep(5000);
+  }
+  process.exit(0);
+}
 // video denetimi: UGC/Kaan hazır videolarının süresi (tekrarlanan parçalı yükleme videoyu uzatır) + istenirse bir içeriği yeniden birleştir
 if (process.env.VIDEO_DENETIM === '1' || process.env.YENIDEN_BIRLESTIR) {
   const { execFileSync } = await import('node:child_process');
