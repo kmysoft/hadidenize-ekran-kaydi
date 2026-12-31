@@ -21,16 +21,21 @@ const fd = (alanlar) => { const f = new FormData(); for (const [k, v, ad, tip] o
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ham gövde denetimi: octet-stream gövde sunucuya ulaşıyor mu (multipart'a karşı), hangi sunucu/PHP cevap veriyor
 if (process.env.HAM_DENE === '1') {
-  const buf = Buffer.alloc(1572864, 7);
-  for (let i = 1; i <= 6; i++) {
-    for (const yol of ['ham', 'multipart']) {
+  const { execFileSync } = await import('node:child_process');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1080x1920:r=30:d=6', '-f', 'lavfi', '-i', 'sine=d=6', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', '/tmp/hamdene.mp4']);
+  const mp4 = fs.readFileSync('/tmp/hamdene.mp4').subarray(0, 1572864);
+  const xor = Buffer.from(mp4.map(b => b ^ 0x5a));
+  const govde = { sifir: Buffer.alloc(1572864, 7), mp4, xor };
+  for (let i = 1; i <= 3; i++) {
+    for (const yol of ['ham:sifir', 'ham:mp4', 'ham:xor', 'multipart:mp4']) {
+      const [tip, ad] = yol.split(':'); const buf = govde[ad];
       const t0 = Date.now();
       try {
-        const init = yol === 'ham' ? { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/octet-stream' }, body: buf }
+        const init = tip === 'ham' ? { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/octet-stream' }, body: buf }
           : (() => { const f = new FormData(); f.append('parca', new Blob([buf]), 'p.bin'); return { method: 'POST', headers: { 'X-Token': TOKEN }, body: f }; })();
         const r = await fetch(`${ADMIN}/ig/uretim-api.php?islem=dene`, { ...init, signal: AbortSignal.timeout(60000) });
         log(`${i}. ${yol}: HTTP ${r.status} (${((Date.now() - t0) / 1000).toFixed(1)} sn) ${(await r.text()).slice(0, 400)}`);
-      } catch (e) { log(`${i}. ${yol}: hata ${e.cause?.code || e.message}`); }
+      } catch (e) { log(`${i}. ${yol}: hata ${e.message} / ${e.cause?.code || ''} ${e.cause?.message || ''}`); }
     }
     await sleep(5000);
   }
