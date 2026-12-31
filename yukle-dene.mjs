@@ -42,6 +42,11 @@ if (process.env.HAM_DENE === '1') {
   process.exit(0);
 }
 // video denetimi: UGC/Kaan hazır videolarının süresi (tekrarlanan parçalı yükleme videoyu uzatır) + istenirse bir içeriği yeniden birleştir
+if (process.env.YAYIN_DURUM === '1' && process.env.PLANLA) {   // yeniden planlama
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yeniden_planla&plan=${encodeURIComponent(process.env.PLANLA)}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  log('Yeniden planlama:', j.ok ? j.sonuc.join(' | ') : j.error);
+}
 if (process.env.YAYIN_DURUM === '1') {   // paylaşım takvimi ve Instagram yayın durumu (salt okuma)
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yayin_durum&test=1&ileri=7`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
