@@ -47,6 +47,27 @@ if (process.env.YAYIN_DURUM === '1') {   // paylaşım takvimi ve Instagram yay�
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) { log('Yayın durumu alınamadı:', j.error); process.exit(1); }
   log('Şimdi:', j.simdi, '· test:', j.test, '· ayar:', JSON.stringify(j.ayar).slice(0, 900));
+  const kontrol = (process.env.PLANLA || '').split(',').map(p => parseInt(p, 10)).filter(Boolean);
+  if (kontrol.length) {
+    const { execFileSync } = await import('node:child_process');
+    const fs = await import('node:fs');
+    for (const id of kontrol) {
+      const x = j.icerik.find(i => i.id === id);
+      if (!x || !x.video_url) { log(`Video denetimi #${id}: video adresi yok`); continue; }
+      try {
+        const u = x.video_url.startsWith('http') ? x.video_url : ADMIN + '/' + x.video_url.replace(/^\/+/, '');
+        const r2 = await fetch(u, { signal: AbortSignal.timeout(120000) });
+        const b = Buffer.from(await r2.arrayBuffer());
+        const f = `/tmp/denet-${id}.mp4`; fs.writeFileSync(f, b);
+        const pr = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height', '-of', 'json', f]).toString());
+        const v = pr.streams.find(s => s.codec_type === 'video'), a = pr.streams.find(s => s.codec_type === 'audio');
+        const hata = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+        const sure = (+pr.format.duration).toFixed(1);
+        const sorun = [r2.status !== 200 && 'HTTP ' + r2.status, !v && 'görüntü yok', !a && 'ses yok', v && (v.width !== 1080 || v.height !== 1920) && `boyut ${v.width}x${v.height}`, (+sure < 5 || +sure > 90) && 'süre ' + sure, hata && 'çözme hatası'].filter(Boolean);
+        log(`Video denetimi #${id}: ${(b.length / 1048576).toFixed(1)} MB, ${sure} sn, ${v ? v.codec_name + ' ' + v.width + 'x' + v.height : '-'}, ses ${a ? a.codec_name : '-'} → ${sorun.length ? 'SORUN: ' + sorun.join(', ') : 'sağlam'}`);
+      } catch (e) { log(`Video denetimi #${id}: hata ${String(e.message).slice(0, 200)}`); }
+    }
+  }
   for (const x of j.icerik) log(`${x.tarih} #${x.slot} #${x.id} ${x.tur} · ${x.status} · video ${x.video ? 'var' : 'yok'}${x.uret ? ' · üretim ' + x.uret : ''}${x.uret_hata ? ' (' + x.uret_hata + ')' : ''} · yayın ${x.pub || '-'}${x.pub_at ? ' ' + x.pub_at : ''}${x.pub_hata ? ' (' + x.pub_hata + ')' : ''}${x.depo ? ' · depo' : ''} · ${x.baslik}`);
   process.exit(0);
 }
