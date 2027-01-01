@@ -55,8 +55,8 @@ if (process.env.UGC_ORNEK === 'modeller') {
 }
 if (process.env.UGC_ORNEK) {   // v16 senaryo örnekleri (kaydetmez)
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_ornek&ids=${encodeURIComponent(process.env.UGC_ORNEK === '1' ? '' : process.env.UGC_ORNEK)}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(300000) });
-  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-  if (!j.ok) log('Örnek alınamadı:', j.error);
+  const tx = await r.text(); let j; try { j = JSON.parse(tx); } catch (e) { j = { ok: false, error: 'HTTP ' + r.status + ' ' + tx.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300) }; }
+  if (!j.ok) log('Örnek alınamadı:', j.error || j.mesaj || JSON.stringify(j).slice(0, 300));
   for (const x of (j.ornekler || [])) {
     if (x.hata) { log(`#${x.id} hata: ${x.hata}`); continue; }
     log(`#${x.id} · anlatan ${x.kisi} · sayfalar: ${x.sayfalar.join(' + ')} · kelime ${x.kelime.join('/')}${x.kalan_hata.length ? ' · kalan: ' + x.kalan_hata.join('; ') : ''}`);
