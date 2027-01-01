@@ -1,6 +1,6 @@
 # UGC klibinde metindeki konuşmanın başladığı ve bittiği an (faster-whisper, ücretsiz, CPU).
 # Veo bazen cümle bitince uydurma kelimeler ekliyor ("beşmüyotuk" gibi); kelime zamanlarıyla metnin son kelimesinden sonrası kesilir.
-# Kullanım: python sozkes.py klip.mp4 "beklenen metin"  → JSON {"a":sn,"b":sn,"duyulan":"...","eslesti":bool}
+# Kullanım: python sozkes.py klip.mp4 "beklenen metin"  → JSON {"a":sn,"b":sn,"duyulan":"...","eslesti":bool,"kelimeler":[[kelime,başla,bit],...]}
 import json, re, sys, unicodedata
 
 def norm(w):
@@ -37,4 +37,5 @@ for hedef in reversed(bek[-3:]):
         if benzer(w, hedef): b = e; break
     if b is not None: break
 a = None if a is None else float(a); b = None if b is None else float(b)   # numpy float32 → JSON
-print(json.dumps({'a': a, 'b': b, 'duyulan': duyulan, 'eslesti': a is not None and b is not None and b - a > 1.0}))   # ASCII kaçışlı: ev makinesinin yerel ayarı UTF-8 olmasa da yazdırılır
+kelimeler = [[w, round(float(s), 3), round(float(e), 3)] for w, s, e in dw if w]   # ekranda vurgu yazıları için kelime zamanları
+print(json.dumps({'a': a, 'b': b, 'duyulan': duyulan, 'eslesti': a is not None and b is not None and b - a > 1.0, 'kelimeler': kelimeler}))   # ASCII kaçışlı: ev makinesinin yerel ayarı UTF-8 olmasa da yazdırılır

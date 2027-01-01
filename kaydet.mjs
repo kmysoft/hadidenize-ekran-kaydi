@@ -1280,8 +1280,9 @@ function konusmaAraligi(file) {
 /** Metindeki konuşmanın klipteki aralığı (faster-whisper kelime zamanları; ücretsiz, bir kez kurulur). Veo cümle bitince uydurma
  *  kelimeler ekleyebiliyor: metnin son kelimesinden sonrası kesilir. Olmazsa null (sessizlik kırpması kullanılır). */
 let sonDuyulan = null;   // son sozAraligi çağrısında duyulan konuşma (tanıma olmadıysa null)
+let sonKelimeler = [];   // son sozAraligi çağrısında duyulan kelimeler ve zamanları [[kelime(sade), başla, bit], ...]
 function sozAraligi(file, metin) {
-  sonDuyulan = null;
+  sonDuyulan = null; sonKelimeler = [];
   const py = path.join(os.homedir(), '.cache', 'hd-whisper', 'bin', 'python');
   try {
     if (!fs.existsSync(py)) {
@@ -1290,9 +1291,39 @@ function sozAraligi(file, metin) {
     }
     const j = JSON.parse(String(execFileSync(py, [new URL('./deniz/sozkes.py', import.meta.url).pathname, file, String(metin)],
       { timeout: 10 * 60000, env: { ...process.env, HF_HOME: path.join(os.homedir(), '.cache', 'hd-whisper', 'hf') } })).trim().split('\n').pop());
-    log('  duyulan:', j.duyulan); sonDuyulan = String(j.duyulan || '');
+    log('  duyulan:', j.duyulan); sonDuyulan = String(j.duyulan || ''); sonKelimeler = Array.isArray(j.kelimeler) ? j.kelimeler : [];
     return j.eslesti ? { a: j.a, b: j.b } : null;
   } catch (e) { log('  konuşma tanıma olmadı:', String(e.message || e).slice(0, 200)); return null; }
+}
+
+/** Ekranda vurgu yazıları (viral formül): her vurgu (2-4 kelime) konuşmada söylendiği anda üst-ortada büyük yazı.
+ *  kel: konuşma tanımanın kelimeleri [[sade, başla, bit]] (klibin kesilmiş hâline göre), t0: bölümün gövdedeki başlangıcı, dur: bölüm süresi.
+ *  Kelimeler bulunamazsa vurgunun metindeki yerine göre orantılı zaman. Döner: [{a, b, yazi}] */
+function vurguZamanlari(vurgular, metin, kel, t0, dur) {
+  const sade = w => String(w).normalize('NFKC').replace(/İ/g, 'i').replace(/I/g, 'ı').toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}]/gu, '');
+  const ayni = (a, b) => { if (!a || !b) return false; if (a === b) return true; const k = Math.min(a.length, b.length, 5); return k >= 3 && a.slice(0, k) === b.slice(0, k); };
+  const mt = String(metin).split(/\s+/).map(sade).filter(Boolean);
+  const out = []; let imlec = 0, mimlec = 0;
+  for (const v of (vurgular || []).slice(0, 3)) {
+    const vw = String(v).split(/\s+/).map(sade).filter(Boolean); if (!vw.length) continue;
+    let a = null, b = null;
+    for (let i = imlec; i < kel.length; i++) {   // duyulan kelimelerde ilk iki kelimeyle eşleşen yer
+      if (!ayni(kel[i][0], vw[0]) || (vw[1] && kel[i + 1] && !ayni(kel[i + 1][0], vw[1]))) continue;
+      a = kel[i][1]; const son = kel[Math.min(kel.length - 1, i + vw.length - 1)]; b = son[2]; imlec = i + vw.length; break;
+    }
+    if (a === null) {   // konuşma tanımada bulunamadı: metindeki sırasına göre
+      let j = mt.findIndex((w, i) => i >= mimlec && ayni(w, vw[0])); if (j < 0) j = mimlec;
+      a = dur * j / Math.max(1, mt.length); b = dur * Math.min(mt.length, j + vw.length) / Math.max(1, mt.length); mimlec = j + vw.length;
+    } else { const j = mt.findIndex((w, i) => i >= mimlec && ayni(w, vw[0])); if (j >= 0) mimlec = j + vw.length; }
+    out.push({ a: t0 + Math.max(0, a - 0.08), b: t0 + Math.min(dur, Math.max(b + 0.5, a + 1.3)), yazi: String(v).trim().toLocaleUpperCase('tr-TR') });
+  }
+  for (let i = 0; i < out.length - 1; i++) out[i].b = Math.min(out[i].b, out[i + 1].a - 0.05);   // üst üste binmesin
+  return out.filter(x => x.b - x.a > 0.4);
+}
+/** vurgu yazısının drawtext süzgeci: üst-orta, büyük, okunaklı (beyaz, kalın siyah kenar, yarı saydam zemin) */
+function vurguSuzgec(v, i, F, yaz, y = 400) {
+  const n = v.yazi.length, fs = n <= 12 ? 96 : n <= 16 ? 84 : n <= 20 ? 74 : n <= 26 ? 62 : 52;
+  return `drawtext=fontfile=${F}:textfile=${yaz('vurgu' + i, v.yazi)}:expansion=none:fontsize=${fs}:fontcolor=white:borderw=6:bordercolor=black@0.9:box=1:boxcolor=black@0.28:boxborderw=18:x=(w-text_w)/2:y=${y}:enable='between(t,${v.a.toFixed(2)},${v.b.toFixed(2)})'`;
 }
 
 /** "UGC canlandırma": Gemini klipleri (yardımcıdan) + sayfanın ekran kaydı → üstte klipler, altta telefon; logo, altyazı, kapanış kartı */
@@ -1351,7 +1382,8 @@ async function ugcUret3(sc) {
       if (sz) { r.a = Math.max(0, sz.a - 0.12); r.b = Math.min(sure(ham), sz.b + 0.25); }
       ff(['-ss', r.a.toFixed(3), '-to', r.b.toFixed(3), '-i', ham, '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1',
         '-af', 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5', ...V, ...A, g]);
-      K.push({ file: g, dur: sure(g), text: k.cumle });
+      const kel = sonKelimeler.map(([w, s, e]) => [w, s - r.a, e - r.a]).filter(x => x[2] > 0);   // kesilmiş klibe göre
+      K.push({ file: g, dur: sure(g), text: k.cumle, soz: k.soz || k.cumle, vurgu: Array.isArray(k.vurgu) ? k.vurgu : [], kel });
       log(`Klip ${i + 1}: ${r.a.toFixed(2)}–${r.b.toFixed(2)} sn → ${K[i].dur.toFixed(2)} sn · ${k.cumle}`);
     }
     // 2) orta: 2. klibin yalnızca sesi, iki sayfanın ekran kaydı sırayla (toplam 15-20 sn; kayıt sesten uzun olabilir)
@@ -1389,6 +1421,11 @@ async function ugcUret3(sc) {
         t = t2;
       });
     });
+    // viral formül: konuşmanın anahtar kelimeleri üst-ortada büyük yazı (konuşma tanımanın kelime zamanlarıyla eş zamanlı; orta bölümde sayfa başlığının altında)
+    const bas = [0, K[0].dur, K[0].dur + od];
+    const vz = [0, 1, 2].flatMap(i => vurguZamanlari(K[i].vurgu, K[i].soz, K[i].kel, bas[i], i === 1 ? Math.min(sesSure, od) : K[i].dur).map(v => ({ ...v, y: i === 1 ? 420 : 330 })));
+    vz.forEach((v, i) => alt.push(vurguSuzgec(v, i, F7, yaz, v.y)));
+    if (vz.length) log('Ekran vurguları:', vz.map(v => `${v.a.toFixed(1)}-${v.b.toFixed(1)} ${v.yazi}`).join(' | '));
     const logo = path.join(OUT, 'logo.png');
     if (!await indirDosya(`${ADMIN}/${sc.logo || 'ig/assets/hadidenize-logo.png'}`, logo)) throw new Error('Logo indirilemedi');
     const [lw, lh] = String(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', logo])).trim().split(',').map(Number);
