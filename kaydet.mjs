@@ -580,6 +580,22 @@ async function uret(sc) {
   const page = await (await browser.newContext({ viewport: { width: 420, height: 760 } })).newPage();
   page.on('console', m => { const t = m.text(); if (t.startsWith('[uretim]')) log(t); });
   page.on('pageerror', e => log('Sayfa hatası:', e.message));
+  // Kare kare üretim (render.js recordOffline): sayfa her kareyi JPEG, sesi ham PCM olarak gönderir; burada ffmpeg ile mp4 yapılır.
+  // Gerçek zamanlı kayıtta yavaş makinede çizim saate yetişmiyor, video donuk çıkıyordu. Bu işlevleri tanımayan sayfa eski yolla kaydeder.
+  const KD = path.join(OUT, 'kareler'); let kb = null, kSay = 0;
+  await page.exposeFunction('__kareBasla', o => { fs.rmSync(KD, { recursive: true, force: true }); fs.mkdirSync(KD, { recursive: true }); kb = o; kSay = 0; log(`Kare kare üretim: ${o.n} kare, ${o.w}x${o.h}, ${o.fps} kare/sn`); return true; });
+  await page.exposeFunction('__kareYaz', (i, b64) => { fs.writeFileSync(path.join(KD, String(i).padStart(5, '0') + '.jpg'), Buffer.from(b64, 'base64')); kSay++; return true; });
+  await page.exposeFunction('__sesYaz', b64 => { fs.appendFileSync(path.join(KD, 'ses.pcm'), Buffer.from(b64, 'base64')); return true; });
+  await page.exposeFunction('__kareBitir', o => {
+    const out = path.join(OUT, 'reels-kare.mp4'), ses = o && o.ses && fs.existsSync(path.join(KD, 'ses.pcm'));
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', String(kb.fps), '-i', path.join(KD, '%05d.jpg'),
+      ...(ses ? ['-f', 's16le', '-ar', String(o.sr || 48000), '-ac', '2', '-i', path.join(KD, 'ses.pcm')] : []),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(kb.fps),
+      ...(ses ? ['-c:a', 'aac', '-b:a', '128k', '-shortest'] : ['-an']), '-movflags', '+faststart', out], { stdio: 'inherit' });
+    log(`Kareler birleştirildi: ${kSay} kare${ses ? ' + ses' : ''} → ${(fs.statSync(out).size / 1048576).toFixed(1)} MB`);
+    fs.rmSync(KD, { recursive: true, force: true });
+    return fs.readFileSync(out).toString('base64');
+  });
   // Chromium'un MediaRecorder'ı sesi Opus olarak kaydediyor; Instagram Reels yalnızca AAC sesi kabul ediyor (Opus'u atıyor,
   // video sessiz yayınlanıyor). Sayfanın yüklemesini araya girip ffmpeg ile AAC'ye çeviriyoruz.
   await page.route(/uretim-api\.php\?.*islem=yukle/, async route => {
@@ -592,6 +608,16 @@ async function uret(sc) {
       fs.writeFileSync(inF, Buffer.from(await v.arrayBuffer()));
       const probe = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'csv=p=0', inF]).toString();
       const h264 = /h264/.test(probe), audio = /audio/.test(probe);
+      // donuk video denetimi (otokiyas): saniyede 2 kare örneklenir; farklı kare oranı çok düşükse yüklenmez, üretim hata verir (yeniden denenir)
+      if (/otokiyas/.test(ADMIN)) {
+        const ham = execFileSync('ffmpeg', ['-v', 'error', '-i', inF, '-vf', 'fps=2,scale=24:24,format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 64 * 1024 * 1024 });
+        const K = 576, top = Math.floor(ham.length / K), fark = new Set(); for (let i = 0; i < top; i++) fark.add(ham.subarray(i * K, (i + 1) * K).toString('base64'));
+        log(`Kare denetimi: ${top} örnek, ${fark.size} farklı`);
+        if (top >= 20 && fark.size < top * 0.12) {
+          await route.fulfill({ status: 500, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ok: false, error: `Video donuk (${top} örnekte ${fark.size} farklı kare); yüklenmedi` }) });
+          return;
+        }
+      }
       // tarayıcı kaydı (MediaRecorder) değişken kare hızlı ve bit hızı denetimsiz olabiliyor: Instagram bazen işleyemiyor (2207085).
       // Bu yüzden her zaman sabit 30 kare/sn, bit hızı sınırlı H.264 ve 128 kbps AAC'ye çevrilir (Reels sınırları: video ≤ 25 Mbps, ses ≤ 128 kbps).
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', inF,
