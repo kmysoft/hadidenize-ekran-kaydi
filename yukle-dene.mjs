@@ -47,6 +47,17 @@ if (process.env.YAYIN_DURUM === '1' && process.env.PLANLA) {   // yeniden planla
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   log('Yeniden planlama:', j.ok ? j.sonuc.join(' | ') : j.error);
 }
+if (process.env.UGC_ORNEK) {   // v16 senaryo örnekleri (kaydetmez)
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_ornek&ids=${encodeURIComponent(process.env.UGC_ORNEK === '1' ? '' : process.env.UGC_ORNEK)}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(300000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) log('Örnek alınamadı:', j.error);
+  for (const x of (j.ornekler || [])) {
+    if (x.hata) { log(`#${x.id} hata: ${x.hata}`); continue; }
+    log(`#${x.id} · anlatan ${x.kisi} · sayfalar: ${x.sayfalar.join(' + ')} · kelime ${x.kelime.join('/')}${x.kalan_hata.length ? ' · kalan: ' + x.kalan_hata.join('; ') : ''}`);
+    x.cumleler.forEach((c, i) => log(`  ${['Klip 1', 'Orta', 'Klip 3'][i]}: ${c}`));
+  }
+  process.exit(0);
+}
 if (process.env.YAYIN_DURUM === '1') {   // paylaşım takvimi ve Instagram yayın durumu (salt okuma)
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yayin_durum&test=1&ileri=7`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
