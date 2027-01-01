@@ -522,6 +522,7 @@ async function narrate(rec, silent, sc) {
 
 async function upload(file, sc, silent) {
   if (!ADMIN || !TOKEN) { log('HD_ADMIN/HD_TOKEN yok: yalnızca kaydedildi →', file); return; }
+  file = reelsUyumla(file);   // Instagram'ın bit hızı sınırları (2207085)
   const fd = new FormData();
   fd.append('video', new Blob([fs.readFileSync(file)], { type: 'video/mp4' }), path.basename(file));
   fd.append('baslik', sc.title || ''); fd.append('gun', sc.date || GUN); fd.append('aciklama', sc.caption || ''); fd.append('etiketler', (sc.hashtags || []).join(' ')); fd.append('seslendirme', sc.narration || ''); fd.append('sayfa', BASE_URL + (sc.path || '')); if (ISTEK) fd.append('istek', ISTEK);
@@ -591,11 +592,14 @@ async function uret(sc) {
       fs.writeFileSync(inF, Buffer.from(await v.arrayBuffer()));
       const probe = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'csv=p=0', inF]).toString();
       const h264 = /h264/.test(probe), audio = /audio/.test(probe);
+      // tarayıcı kaydı (MediaRecorder) değişken kare hızlı ve bit hızı denetimsiz olabiliyor: Instagram bazen işleyemiyor (2207085).
+      // Bu yüzden her zaman sabit 30 kare/sn, bit hızı sınırlı H.264 ve 128 kbps AAC'ye çevrilir (Reels sınırları: video ≤ 25 Mbps, ses ≤ 128 kbps).
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', inF,
-        ...(h264 ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20']),
-        ...(audio ? ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'] : ['-an']),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '12M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', '30', '-vsync', 'cfr',
+        ...(audio ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2'] : ['-an']),
         '-movflags', '+faststart', outF], { stdio: 'inherit' });
-      log('Instagram için dönüştürüldü:', probe.trim().replace(/\n/g, ' '), '→', h264 ? 'h264' : 'libx264', audio ? '+ AAC' : '(sessiz)');
+      log('Instagram için dönüştürüldü:', probe.trim().replace(/\n/g, ' '), '→ libx264 30 kare/sn (en çok 12 Mbps)', audio ? '+ AAC 128 kbps' : '(sessiz)', h264 ? '(kaynak h264)' : '');
+      reelsUyumla(outF);   // yalnızca ölçüm günlüğü (sınır içinde olmalı)
       fd.set('video', new Blob([fs.readFileSync(outF)], { type: 'video/mp4' }), 'reels.mp4');
       fd.set('ext', 'mp4');
       const r = await fetch(req.url(), { method: 'POST', body: fd });
@@ -987,8 +991,36 @@ async function parcaliYukle(sc, vbuf, kapak, sig) {
     parcaMB: Number(process.env.YUKLE_PARCA_MB || 1.5) });
 }
 
+/** Instagram Reels sınırları (Meta): video en çok 25 Mbps, ses AAC en çok 128 kbps / 48 kHz. Aşan video Instagram'da
+ *  "Media upload has failed with error code 2207085" ile işlenemiyor. Yüklemeden önce ölçer, aşıyorsa yeniden kodlar; ölçümü günlüğe yazar. */
+function reelsUyumla(out) {
+  try {
+    const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,bit_rate,sample_rate,width,height,avg_frame_rate:format=bit_rate,duration', '-of', 'json', out]).toString());
+    const st = j.streams || [], v = st.find(x => x.codec_type === 'video') || {}, a = st.find(x => x.codec_type === 'audio');
+    const vb = Number(v.bit_rate) || 0, ab = a ? Number(a.bit_rate) || 0 : 0, sure = Number((j.format || {}).duration) || 0;
+    // saniyelik tepe bit hızı (ortalama altında kalsa da tepe yüksekse Meta işleyemeyebiliyor)
+    let tepe = 0;
+    try {
+      const p = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,size', '-of', 'csv=p=0', out], { maxBuffer: 64 * 1048576 }).toString().trim().split('\n');
+      const sn = {}; for (const l of p) { const [t, b] = l.split(','); const k = Math.floor(Number(t) || 0); sn[k] = (sn[k] || 0) + (Number(b) || 0) * 8; }
+      tepe = Math.max(0, ...Object.values(sn));
+    } catch { /* ölçülemezse yalnızca ortalama */ }
+    const mb = x => (x / 1e6).toFixed(1);
+    log(`Reels uyumu: video ${v.codec_name} ${v.width}x${v.height} ${v.avg_frame_rate} ort. ${mb(vb)} Mbps, tepe ${mb(tepe)} Mbps; ses ${a ? a.codec_name + ' ' + Math.round(ab / 1000) + ' kbps ' + a.sample_rate + ' Hz' : 'yok'}; ${sure.toFixed(1)} sn`);
+    const videoFazla = vb > 20e6 || tepe > 24e6, sesFazla = !!a && (ab > 130000 || a.codec_name !== 'aac' || Number(a.sample_rate) !== 48000);
+    if (!videoFazla && !sesFazla) return out;
+    const yeni = out.replace(/\.mp4$/, '') + '-reels.mp4';
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', out,
+      ...(videoFazla ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-maxrate', '12M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-profile:v', 'high'] : ['-c:v', 'copy']),
+      ...(a ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2'] : ['-an']), '-movflags', '+faststart', yeni]);
+    log(`Reels uyumu: ${videoFazla ? 'video bit hızı sınırlandı (en çok 12 Mbps)' : ''}${videoFazla && sesFazla ? ', ' : ''}${sesFazla ? 'ses 128 kbps AAC 48 kHz yapıldı' : ''}`);
+    return yeni;
+  } catch (e) { log('Reels uyumu ölçülemedi: ' + String(e.message || e).slice(0, 200)); return out; }
+}
+
 /** Hazır videoyu ve kapağını içeriğe yükler (uretim-api; olmazsa kayit-api, tarayıcı, parça parça) */
 async function videoYukle(sc, out, kapak, istek) {
+  out = reelsUyumla(out);   // Instagram'ın bit hızı sınırları (2207085)
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   // içeriğe bağla (imza: içerik şu anki hâliyle)
   const sig = (await (await api('imza')).json()).sig || '';
