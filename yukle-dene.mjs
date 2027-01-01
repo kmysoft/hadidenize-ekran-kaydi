@@ -47,6 +47,12 @@ if (process.env.YAYIN_DURUM === '1' && process.env.PLANLA) {   // yeniden planla
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   log('Yeniden planlama:', j.ok ? j.sonuc.join(' | ') : j.error);
 }
+if (process.env.UGC_ORNEK === 'modeller') {
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=gemini_modeller`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(240000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  log('Varsayılan:', j.varsayilan); for (const [m, d] of Object.entries(j.test || {})) log(' ', m, '→', d); if (!j.ok) log(j.error);
+  process.exit(0);
+}
 if (process.env.UGC_ORNEK) {   // v16 senaryo örnekleri (kaydetmez)
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_ornek&ids=${encodeURIComponent(process.env.UGC_ORNEK === '1' ? '' : process.env.UGC_ORNEK)}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(300000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
