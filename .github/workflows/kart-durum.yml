@@ -1,0 +1,16 @@
+# hadidenize kart şablonu denemesinin durumu (panel günlüğünden yalnızca kart/kanca satırları; müşteri verisi yok)
+name: Kart durumu
+on: workflow_dispatch
+jobs:
+  durum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          HD_TOKEN: ${{ secrets.HD_TOKEN }}
+          HD_ADMIN: ${{ secrets.HD_ADMIN }}
+        run: |
+          for i in 1 2 3; do
+            curl -s --max-time 40 -H "X-Token: $(printf '%s' "$HD_TOKEN" | tr -d ' \r\n')" "$(printf '%s' "$HD_ADMIN" | tr -d '"'"'"' ')/ig/kayit-api.php?islem=kart_durum" -o /tmp/d.json && python3 -c "import json;d=json.load(open('/tmp/d.json'));print(json.dumps(d,ensure_ascii=False,indent=1))" && break
+            sleep 20
+          done
