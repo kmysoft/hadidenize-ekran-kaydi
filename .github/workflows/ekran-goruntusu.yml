@@ -51,6 +51,23 @@ jobs:
           await b.close();
           J
           cp /tmp/g.mjs ./g.mjs && node g.mjs
+      - name: PageSpeed (mobil)
+        env:
+          ADRES: ${{ inputs.adres }}
+          ETIKET: ${{ inputs.etiket }}
+        run: |
+          mkdir -p goruntu
+          for i in 1 2 3; do
+            curl -s --max-time 120 "https://www.googleapis.com/pagespeedonline/v5/runPagespeed?strategy=mobile&category=performance&url=$(python3 -c 'import os,urllib.parse;print(urllib.parse.quote(os.environ["ADRES"],safe=""))')" -o /tmp/psi.json
+            python3 - <<'P' && break
+          import json,os,sys
+          d=json.load(open('/tmp/psi.json')); lr=d.get('lighthouseResult')
+          if not lr: print('PSI hata:', str(d.get('error',''))[:200]); sys.exit(1)
+          a=lr['audits']; o={'puan':round(lr['categories']['performance']['score']*100),'LCP':a['largest-contentful-paint']['displayValue'],'CLS':a['cumulative-layout-shift']['displayValue'],'TBT':a['total-blocking-time']['displayValue'],'FCP':a['first-contentful-paint']['displayValue'],'SI':a['speed-index']['displayValue']}
+          json.dump(o,open('goruntu/'+os.environ['ETIKET']+'-pagespeed-mobil.json','w'),ensure_ascii=False); print(o)
+          P
+            sleep 20
+          done
       - name: Görüntüler "ekran-goruntusu" dalına (iş çıktısı indirilemeyen ortamlar için)
         run: |
           git config user.name runner; git config user.email runner@localhost
