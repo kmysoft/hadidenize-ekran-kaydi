@@ -61,6 +61,12 @@ if (process.env.UGC_ORNEK && process.env.UGC_ORNEK.startsWith('iptal:')) {   // 
   log(`#${id} sırada mı: ${s.video && Number(s.video.id) === id ? 'EVET (sorun)' : 'hayır'}`);
   process.exit(0);
 }
+if (process.env.UGC_ORNEK === 'kmytest') {   // KMY panel ucu sınaması: yalnızca biçim ve sayılar (kişisel veri ve anahtar yok)
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=kmy_test`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(240000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  log(JSON.stringify(j, null, 1));
+  process.exit(0);
+}
 if (process.env.UGC_ORNEK === 'modeller') {
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=gemini_modeller`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(240000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
