@@ -11,6 +11,8 @@ on:
         description: 'Dosya adı öneki (ör. once / sonra)'
         required: false
         default: 'once'
+permissions:
+  contents: write
 jobs:
   goruntu:
     runs-on: ubuntu-latest
@@ -49,5 +51,9 @@ jobs:
           await b.close();
           J
           cp /tmp/g.mjs ./g.mjs && node g.mjs
-      - uses: actions/upload-artifact@v4
-        with: { name: 'ekran-goruntusu-${{ inputs.etiket }}', path: goruntu/, retention-days: 7 }
+      - name: Görüntüler "ekran-goruntusu" dalına (iş çıktısı indirilemeyen ortamlar için)
+        run: |
+          git config user.name runner; git config user.email runner@localhost
+          git fetch -q origin ekran-goruntusu && git checkout -q -B ekran-goruntusu origin/ekran-goruntusu -- 2>/dev/null || git checkout -q --orphan ekran-goruntusu
+          git rm -rq --cached . >/dev/null 2>&1 || true
+          mkdir -p goruntu && git add -f goruntu && git commit -qm "ekran görüntüsü: ${{ inputs.etiket }}" && git push -qf origin ekran-goruntusu
