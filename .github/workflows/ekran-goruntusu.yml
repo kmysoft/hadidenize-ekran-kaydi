@@ -11,6 +11,10 @@ on:
         description: 'Dosya adı öneki (ör. once / sonra)'
         required: false
         default: 'once'
+      tema:
+        description: 'Renk teması (light / dark)'
+        required: false
+        default: 'light'
 permissions:
   contents: write
 jobs:
@@ -27,6 +31,7 @@ jobs:
         env:
           ADRES: ${{ inputs.adres }}
           ETIKET: ${{ inputs.etiket }}
+          TEMA: ${{ inputs.tema }}
         run: |
           mkdir -p goruntu
           cat > /tmp/g.mjs <<'J'
@@ -34,7 +39,7 @@ jobs:
           const adres = process.env.ADRES, et = process.env.ETIKET || 'once';
           const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
           for (const [ad, o] of [['telefon', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }], ['masaustu', { viewport: { width: 1440, height: 900 } }]]) {
-            const c = await b.newContext({ ...o, locale: 'tr-TR' });
+            const c = await b.newContext({ ...o, locale: 'tr-TR', colorScheme: process.env.TEMA === 'dark' ? 'dark' : 'light' });
             await c.addInitScript(() => { try { localStorage.setItem('cookie_ok', '1'); localStorage.setItem('umami.disabled', '1'); } catch (e) {} });
             const p = await c.newPage();
             let ok = false;
@@ -55,6 +60,7 @@ jobs:
         env:
           ADRES: ${{ inputs.adres }}
           ETIKET: ${{ inputs.etiket }}
+          TEMA: ${{ inputs.tema }}
         run: |
           mkdir -p goruntu
           for i in 1 2 3; do
