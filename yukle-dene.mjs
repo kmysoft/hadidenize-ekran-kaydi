@@ -47,6 +47,10 @@ if (process.env.YAYIN_DURUM === '1' && process.env.PLANLA) {   // yeniden planla
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   log('Yeniden planlama:', j.ok ? j.sonuc.join(' | ') : j.error);
 }
+if (process.env.UGC_ORNEK && process.env.UGC_ORNEK.startsWith('uret:')) {
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=uret_zorla&id=${parseInt(process.env.UGC_ORNEK.slice(5), 10)}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(60000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })); log('Yeniden üretim:', j.ok ? `#${j.id} ${j.baslik} (${j.tarih})` : j.error); process.exit(0);
+}
 if (process.env.UGC_ORNEK && process.env.UGC_ORNEK.startsWith('iptal:')) {   // içerik iptali + sırada kontrolü
   const id = parseInt(process.env.UGC_ORNEK.slice(6), 10);
   const g = async q => { const r = await fetch(`${ADMIN}/ig/kayit-api.php?${q}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(150000) }); const t = await r.text(); try { return JSON.parse(t); } catch (e) { return { ok: false, error: 'HTTP ' + r.status + ' ' + t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200) }; } };
