@@ -68,6 +68,18 @@ jobs:
           P
             sleep 20
           done
+          # PageSpeed kotası dolarsa: aynı motor (Lighthouse, mobil ayar) bu makinede; önce/sonra aynı makinede ölçülür
+          if [ ! -f "goruntu/$ETIKET-pagespeed-mobil.json" ]; then
+            npx -y lighthouse@12 "$ADRES" --only-categories=performance --form-factor=mobile --output=json --output-path=/tmp/lh.json --quiet --chrome-path=/usr/bin/google-chrome --chrome-flags="--headless=new --no-sandbox" || true
+            python3 - <<'P'
+          import json,os
+          try:
+              lr=json.load(open('/tmp/lh.json')); a=lr['audits']
+              o={'kaynak':'Lighthouse 12 (mobil, bu makinede)','puan':round(lr['categories']['performance']['score']*100),'LCP':a['largest-contentful-paint']['displayValue'],'CLS':a['cumulative-layout-shift']['displayValue'],'TBT':a['total-blocking-time']['displayValue'],'FCP':a['first-contentful-paint']['displayValue'],'SI':a['speed-index']['displayValue']}
+              json.dump(o,open('goruntu/'+os.environ['ETIKET']+'-pagespeed-mobil.json','w'),ensure_ascii=False); print(o)
+          except Exception as e: print('Lighthouse olmadı:', e)
+          P
+          fi
       - name: Görüntüler "ekran-goruntusu" dalına (iş çıktısı indirilemeyen ortamlar için)
         run: |
           git config user.name runner; git config user.email runner@localhost
