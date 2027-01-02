@@ -1744,7 +1744,7 @@ async function ugc3Uret(sc) {
   try {
     if (!ADMIN || !TOKEN) throw new Error('HD_ADMIN/HD_TOKEN yok');
     if ((sc.klipler || []).length !== 3 || (sc.sayfalar || []).length !== 2) throw new Error('UGC senaryosu 3 klip ve 2 sayfa bekliyor');
-    await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
+    if (!sc.onizle) await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
     log('UGC (3 klip + ekran kaydı):', sc.title);
     fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
     const tmp = path.join(os.tmpdir(), 'hd-ugc3'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
@@ -1764,7 +1764,8 @@ async function ugc3Uret(sc) {
       log(`Klip ${i + 1} uyum: %${Math.round(d.oran * 100)} (${d.tutan}/${d.beklenen} kelime, kesilen aralıkta ${d.aralikta} kelime)${d.karar === 'red' ? ' → RED: ' + d.neden : ''}`);
       if (d.karar === 'red') red[String(i + 1)] = `${d.neden}; duyulan: ${String(d.duyulan).slice(0, 160)}`;
     }
-    if (Object.keys(red).length) {
+    if (Object.keys(red).length && sc.onizle) log('Önizleme: reddedilecek klipler var, yine de devam ediliyor');
+    else if (Object.keys(red).length) {
       const no = Object.keys(red);
       log(`Klip ${no.join(', ')} reddedildi, yeniden üretilmesi için panele bildiriliyor; video üretilmedi`);
       const yan = await api('klip_reddet', { method: 'POST', body: new URLSearchParams({ klipler: no.join(','), nedenler: JSON.stringify(red) }) }).then(r => r.json()).catch(() => null);
@@ -1822,7 +1823,8 @@ async function ugc3Uret(sc) {
       await ugc3Kayit(s.yol, sn[i], e, path.join(tmp, 'kare' + i));
       // başlık kutusu üst menünün altında (y ≈ 230), menünün üstüne binmez
       const bas = `drawtext=fontfile=${F7}:textfile=${yaz('baslik' + i, s.yazi)}:expansion=none:fontsize=56:fontcolor=white:box=1:boxcolor=${zemin}@0.93:boxborderw=22:x=(w-text_w)/2:y=240`;
-      execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', e, '-vf', bas, '-an', ...V, o]);
+      if (sc.kurgu === 2) fs.copyFileSync(e, o);   // kurgu 2: sayfa adı üstte "1. adım" etiketinde (kurgu2.mjs)
+      else execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', e, '-vf', bas, '-an', ...V, o]);
       ekranlar.push(o); log('Sayfa:', s.yol, sn[i].toFixed(1), 'sn');
     }
     const ol = path.join(tmp, 'orta-liste.txt'); fs.writeFileSync(ol, ekranlar.map(p => `file '${p}'`).join('\n'));
@@ -1837,6 +1839,24 @@ async function ugc3Uret(sc) {
     const govde = path.join(tmp, 'govde.mp4');
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', gl, ...V, ...A, govde]);
     const dur = sure(govde);
+    if (sc.kurgu === 2) {   // Reels viral formülü 2 (kurgu2.mjs): parça altyazı, başlık kartları, adım etiketleri, polaroid, marka kartı, başlık kapağı
+      dzMarka(sc);
+      const logo2 = path.join(tmp, 'logo.png');
+      const logoUrl2 = /^https?:\/\//.test(String(sc.logo || '')) ? String(sc.logo) : `${ADMIN}/${sc.logo || 'ig/assets/hadidenize-logo.png'}`;
+      if (!await indirDosya(logoUrl2, logo2)) throw new Error('Logo indirilemedi');
+      const t0k = par[0].dur;
+      const segs = [{ a: 0, b: t0k, text: par[0].text },
+        ...(orta ? [{ a: t0k + GIR, b: t0k + GIR + d1, text: orta[0] }, { a: t0k + sn[0] + GIR, b: t0k + sn[0] + GIR + d2, text: orta[1] }] : [{ a: t0k + GIR, b: t0k + GIR + d1, text: par[1].text }]),
+        { a: t0k + ortaD, b: dur, text: par[2].text }];
+      const { kurgu2 } = await import('./kurgu2.mjs');
+      const r2 = await kurgu2({ chromium, tmp, OUT, govde, dur, segs, t0: t0k, sn, ortaD, par0File: par[0].file, k3s: t0k + ortaD, sc, logoFile: logo2,
+        etiketFile: dzAsset(DZR.etiket), manrope: dzAsset('Manrope-700.ttf'), manrope5: dzAsset('Manrope-500.ttf'), log });
+      log('Video:', r2.out, sure(r2.out).toFixed(1), 'sn,', (fs.statSync(r2.out).size / 1048576).toFixed(1), 'MB');
+      if (TEST || sc.onizle) { log('Önizleme: yükleme atlandı'); return; }
+      await videoYukle(sc, r2.out, r2.kapak, ISTEK);
+      log('UGC tamam (kurgu 2): içerik #' + sc.id);
+      return;
+    }
     // altyazı: açılış ve kapanışta klibin cümlesi; ortada sayfa sayfa
     const satir = t => { const sat = ['']; for (const w of String(t).split(/\s+/)) { const l = sat[sat.length - 1]; if ((l + ' ' + w).trim().length > 30 && l) sat.push(w); else sat[sat.length - 1] = (l + ' ' + w).trim(); } return sat.slice(0, 4); };
     const t0 = par[0].dur;
@@ -1870,7 +1890,7 @@ async function ugc3Uret(sc) {
     await videoYukle(sc, out, kapak, ISTEK);
     log('UGC tamam: içerik #' + sc.id);
   } catch (e) {
-    if (ADMIN && !TEST && !(e instanceof EveBirak) && !agHatasi(e)) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    if (ADMIN && !TEST && !sc.onizle && !(e instanceof EveBirak) && !agHatasi(e)) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
     throw e;
   }
 }
