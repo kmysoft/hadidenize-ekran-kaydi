@@ -77,6 +77,23 @@ if (process.env.UGC_ORNEK && /^(duzelt|uygula|yarin)/.test(process.env.UGC_ORNEK
   if (y.ok) { for (const x of y.yarin) log(`Yarın #${x.slot} #${x.id} ${x.tur} · ${x.status} · video ${x.video ? 'HAZIR' : 'yok'}${x.pub ? ' · yayın ' + x.pub : ''} · ${x.baslik}`); log(`Yarın: ${y.yarin.filter(x => x.video).length} hazır, ${y.yarin.filter(x => !x.video).length} hazır değil`); log('Son yedek:', JSON.stringify(y.son_yedek)); log('Veri kapsamı:', JSON.stringify(y.kapsam)); }
   process.exit(0);
 }
+if (process.env.UGC_ORNEK && /^v17(ornek|onizle)=/.test(process.env.UGC_ORNEK)) {   // viral formül 2: senaryo örnekleri / kurgu 2 önizleme render'ı
+  const [k, v] = process.env.UGC_ORNEK.split('=');
+  const q = k === 'v17ornek' ? `islem=v17_ornek&ids=${encodeURIComponent(v)}` : `islem=v17_onizle&id=${encodeURIComponent(v)}`;
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?${q}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(420000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) { log('v17:', j.error); process.exit(1); }
+  const yaz = (o, ad) => { if (o.hata) { log(`${ad}: HATA ${o.hata}`); return; }
+    log(`===== ${ad} · ${o.kisi} · sayfalar: ${(o.sayfalar || []).join(' → ')}`);
+    (o.cumleler || []).forEach((c, i) => log(`KLİP ${i + 1} (${o.kelime[i]} kelime): ${c}`));
+    log('KURGU:', JSON.stringify(o.kurgu));
+    log('AÇIKLAMA:\n' + o.aciklama + '\n' + (o.hashtags || []).join(' '));
+    if ((o.kalan_hata || []).length) log('Kalan uyarı:', o.kalan_hata.join(' | '));
+    log('Gerçek sayılar:', (o.sayilar || []).map(s => s.ne + '=' + s.sayi).join('; ')); };
+  if (k === 'v17ornek') j.ornekler.forEach(o => yaz(o, `#${o.id} ${o.baslik || ''}`));
+  else { log('Önizleme render isteği:', j.istek); yaz(j.ornek, 'önizleme senaryosu'); }
+  process.exit(0);
+}
 if (process.env.UGC_ORNEK === 'teshis') {   // paylaşılmamış UGC'lerin klip durumu (sayılar ve tarihler)
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_teshis`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
