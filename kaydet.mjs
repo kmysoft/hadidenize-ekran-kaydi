@@ -1499,6 +1499,176 @@ async function ugcSayfaKaydi(yol, sn, dosya) {
 }
 
 /**
+ * Kart/slayt Reels şablonu (viral formül 2.2, UGC olmayan Reels): sc.kart = {kanca, kanca_vurgu, ezber_yanlis, ezber_gercek, ezber_sayi,
+ * adim1_baslik, adim1_satirlar[], adim2_baslik, adim2_satirlar[], davet, kaydet, kapak_baslik, kapak_bant, kapak_alt}, sc.renk, sc.foto, sc.sayfa_yazi, sc.site.
+ * Sahneler: 1 kanca (kelimeler 0,2-0,35 sn arayla, anahtar kelime sarı bantta) · 2 ezberi boz (yanlış inanış tırnakta, 1 sn sonra üstü çizilir,
+ * gerçek rakam sarı bantta en iri) · 3-4 adımlar (krem etiket, satırlar sırayla, sayılar sarı bant) · 5 davet · 6 kapak kartı (1,4 sn; kapak görseli).
+ * Seslendirme (panel tts) sahne metnini okur, kelime belirmeleri sesin süresine eşlenir; ses alınamazsa fon müziği (son 1,5 sn kısılır).
+ * Yazılar 1080x1440'lık orta alanda (profil ızgarası 3:4). sc.kaynak_video varsa: eski video aynen, başına 2,8 sn kanca kartı, sonuna kapak kartı.
+ */
+async function kartUret(sc) {
+  const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
+  const ff = a => execFileSync('ffmpeg', ['-y', '-v', 'error', ...a], { stdio: ['ignore', 'inherit', 'inherit'] });
+  const sure = f => Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f])).trim()) || 0;
+  const V = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', '30'];
+  const k = sc.kart || {}, R = Object.assign({ koyu: '#063D3B', turkuaz1: '#087A76', turkuaz2: '#12A39D', bant: '#FFCE30', krem: '#F5EBD7' }, sc.renk || {});
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const sayiRe = /(\d[\d.,]*(?:\s*(?:km|°C|°|%))?)/g;
+  const bantla = t => esc(t).replace(sayiRe, '<b class="bn">$1</b>');   // sayılar sarı bant
+  try {
+    if (!ADMIN) throw new Error('HD_ADMIN yok');
+    if (!TEST) await api('durum', { method: 'POST', body: new URLSearchParams({ state: 'uretiliyor' }) }).catch(() => {});
+    fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+    log('Kart şablonu:', sc.title, '· kanca', sc.kanca);
+    fs.writeFileSync(path.join(OUT, 'kart-metin.txt'), JSON.stringify({ kanca: sc.kanca, ...k }, null, 1));   // kontrol için (müşteri verisi yok)
+    const eski = sc.kaynak_video ? path.join(OUT, 'eski.mp4') : null;
+    if (eski && !await indirDosya(String(sc.kaynak_video), eski)) throw new Error('Eski video indirilemedi');
+    // 1) sahneler ve seslendirme metinleri
+    const sahneler = eski
+      ? [{ tur: 'kanca', ses: k.kanca, min: 2.8, max: 2.8 }, { tur: 'kapak', ses: '', min: 1.4, max: 1.4 }]
+      : [{ tur: 'kanca', ses: k.kanca, min: 1.5, max: 2.8 },
+         { tur: 'ezber', ses: `"${k.ezber_yanlis}" deniyor. Oysa ${k.ezber_gercek}`, min: 3, max: 4 },
+         { tur: 'adim', i: 1, ses: `Birinci adım: ${k.adim1_baslik}. ${(k.adim1_satirlar || []).join('. ')}`, min: 3, max: 3.5 },
+         { tur: 'adim', i: 2, ses: `İkinci adım: ${k.adim2_baslik}. ${(k.adim2_satirlar || []).join('. ')}`, min: 3, max: 3.5 },
+         { tur: 'davet', ses: `${k.davet} ${k.kaydet} Ayrıntılar açıklamada.`, min: 3, max: 3.5 },
+         { tur: 'kapak', ses: '', min: 1.4, max: 1.4 }];
+    let sesVar = sc.ses !== false && !!TOKEN;
+    const sesler = [];
+    if (sesVar) {
+      try {
+        const segs = sahneler.map((s, i) => ({ t: 0, text: String(s.ses || '').replace(/\s+/g, ' ').trim(), i })).filter(s => s.text);
+        const parts = await voices(segs);
+        for (const p of parts) { const s = segs.find(x => x.text === p.text); sesler[s.i] = p; }
+        if (!parts.length) sesVar = false;
+      } catch (e) { log('Seslendirme alınamadı, fon müziği:', String(e.message || e).slice(0, 160)); sesVar = false; }
+    }
+    // süreler: sesin süresi + pay (sahne aralığının dışına taşmasın diye en az/en çok; ses uzunsa ses kazanır)
+    let t = 0;
+    sahneler.forEach((s, i) => {
+      const sd = sesler[i] ? sesler[i].dur + 0.45 : 0;
+      s.a = t; s.d = Math.max(s.min, Math.min(Math.max(sd, s.min), Math.max(s.max, sd))); s.sesD = sesler[i] ? sesler[i].dur : 0; t += s.d;
+    });
+    const gD = eski ? sure(eski) : 0;
+    if (eski) { sahneler[1].a = sahneler[0].d + gD; }
+    const D = eski ? sahneler[0].d + gD + sahneler[1].d : t;
+    log(`Kart sahneleri: ${sahneler.map(s => s.tur + (s.i || '') + ' ' + s.d.toFixed(1)).join(' · ')} → ${D.toFixed(1)} sn${sesVar ? ' (seslendirmeli)' : ' (fon müziği)'}`);
+    // 2) sayfa: tüm sahneler; goster(t) kelime/satır belirmelerini zamana göre açar
+    const FD = new URL('./deniz/fontlar/', import.meta.url).pathname;
+    const zemin = (i, s) => s.tur === 'kanca' || s.tur === 'kapak' ? R.koyu : (i % 2 ? `linear-gradient(160deg, ${R.turkuaz1}, ${R.turkuaz2})` : R.koyu);
+    const foto = sc.foto ? path.join(OUT, 'foto.jpg') : null;
+    if (foto && !await indirDosya(String(sc.foto), foto)) { log('Fotoğraf indirilemedi, renkli zemin'); }
+    const fotoVar = foto && fs.existsSync(foto);
+    const ilkKare = eski ? path.join(OUT, 'ilk.jpg') : null;
+    if (eski) ff(['-ss', '0.1', '-i', eski, '-frames:v', '1', '-q:v', '3', ilkKare]);
+    const kelimeler = (metin, a, sd, d) => {   // kelimeler 0,2-0,35 sn arayla (ses varsa sesin süresine yayılır)
+      const w = String(metin).split(/\s+/).filter(Boolean); const top = w.reduce((x, y) => x + y.length + 1, 0) || 1;
+      let ac = 0; return w.map((x, j) => { const an = sd ? a + 0.1 + sd * ac / top : a + 0.12 + Math.min(0.35, Math.max(0.2, (d - 0.6) / Math.max(1, w.length))) * j; ac += x.length + 1; return an; });
+    };
+    let html = '';
+    sahneler.forEach((s, i) => {
+      const a = s.a, son = s.a + s.d, sd = s.sesD;
+      const arka = s.tur === 'kanca' && ilkKare ? `<div class="bg" style="background-image:url(file://${ilkKare});filter:blur(18px) brightness(.55)"></div>`
+        : (s.tur === 'adim' && fotoVar ? `<div class="bg" style="background-image:url(file://${foto});filter:blur(14px) brightness(.5)"></div><div class="tint"></div>` : '');
+      let ic = '';
+      if (s.tur === 'kanca') {
+        const w = String(k.kanca).split(/\s+/).filter(Boolean), zt = kelimeler(k.kanca, a, sd, s.d);
+        const vurgu = String(k.kanca_vurgu || '').toLocaleLowerCase('tr-TR').split(/\s+/).filter(Boolean);
+        ic = `<div class="kn">${w.map((x, j) => `<span class="w${vurgu.some(v => x.toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}]/gu, '') === v.replace(/[^\p{L}\p{N}]/gu, '')) ? ' bn' : ''}" data-a="${zt[j].toFixed(2)}">${esc(x)}</span>`).join(' ')}</div>
+          <div class="site">${esc(sc.site || '')}</div>`;
+      } else if (s.tur === 'ezber') {
+        const a2 = a + Math.min(1.0, s.d * 0.3), a3 = a + Math.min(1.5, s.d * 0.42);
+        ic = `<div class="ez w" data-a="${(a + 0.1).toFixed(2)}"><span class="cz" data-c="${a2.toFixed(2)}">“${esc(k.ezber_yanlis)}”</span></div>
+          <div class="gr w" data-a="${a3.toFixed(2)}">${esc(String(k.ezber_gercek).replace(String(k.ezber_sayi), '\u0000')).replace('\u0000', `<b class="bn buyuk">${esc(k.ezber_sayi)}</b>`)}</div>`;
+      } else if (s.tur === 'adim') {
+        const sat = [k['adim' + s.i + '_baslik'], ...(k['adim' + s.i + '_satirlar'] || [])];
+        const zt = sat.map((_, j) => a + 0.35 + (s.d - 0.9) * j / Math.max(1, sat.length));
+        ic = `<div class="et">${s.i}. ADIM</div>` + sat.map((x, j) => `<div class="${j ? 'sat' : 'ab'} w" data-a="${zt[j].toFixed(2)}">${bantla(x)}</div>`).join('');
+      } else if (s.tur === 'davet') {
+        const zt = [0, 1, 2, 3].map(j => a + 0.15 + (s.d - 0.7) * j / 4);
+        ic = `<div class="dv w" data-a="${zt[0].toFixed(2)}">${bantla(k.davet)}</div>
+          <div class="adr w" data-a="${zt[1].toFixed(2)}"><b class="bn">${esc(sc.sayfa_yazi || sc.site || '')}</b></div>
+          <div class="ky w" data-a="${zt[2].toFixed(2)}">${esc(k.kaydet)}</div><div class="ac w" data-a="${zt[3].toFixed(2)}">Ayrıntılar açıklamada ↓</div>`;
+      } else {
+        ic = `<div class="kb">${esc(k.kapak_baslik)}</div><div class="kbt"><b class="bn buyuk">${esc(k.kapak_bant)}</b></div><div class="kal">${esc(k.kapak_alt)}</div><div class="site">${esc(sc.site || '')}</div>`;
+      }
+      html += `<section data-a="${a.toFixed(2)}" data-b="${son.toFixed(2)}" style="background:${zemin(i, s)}">${arka}<div class="alan">${ic}</div></section>`;
+    });
+    const css = `@font-face{font-family:M;font-weight:800;src:url(file://${FD}manrope-latin-800-normal.woff2)}@font-face{font-family:M;font-weight:800;src:url(file://${FD}manrope-latin-ext-800-normal.woff2);unicode-range:U+0100-024F,U+1E00-1EFF}
+*{margin:0;box-sizing:border-box}html,body{width:1080px;height:1920px;overflow:hidden;background:#000}body{font-family:M,sans-serif;font-weight:800;color:#fff}
+section{position:absolute;inset:0;display:none;overflow:hidden}section.on{display:block}
+.bg{position:absolute;inset:-40px;background-size:cover;background-position:center}.tint{position:absolute;inset:0;background:${R.koyu};opacity:.55}
+.alan{position:absolute;left:70px;right:70px;top:240px;height:1440px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:26px}
+.w{opacity:0;transform:translateY(14px);transition:none}.w.on{opacity:1;transform:none}
+.bn{background:${R.bant};color:#102322;padding:0 .22em;border-radius:.12em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.kn{font-size:92px;line-height:1.14;letter-spacing:-1.5px;text-shadow:0 4px 18px rgba(0,0,0,.45)}.kn .w{display:inline-block}
+.site{position:absolute;bottom:0;left:0;font-size:34px;opacity:.8;letter-spacing:.5px}
+.ez{font-size:70px;line-height:1.18;opacity:.95}.cz{background-image:linear-gradient(#E53935,#E53935);background-repeat:no-repeat;background-position:0 58%;background-size:0% 11px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.gr{font-size:66px;line-height:1.2}.buyuk{font-size:1.6em;line-height:1.1;display:inline-block;margin:.08em 0}
+.et{background:${R.krem};color:${R.koyu};font-size:34px;letter-spacing:2px;padding:10px 22px;border-radius:10px}
+.ab{font-size:82px;line-height:1.08;letter-spacing:-1px}.sat{font-size:56px;line-height:1.2;opacity:.95}
+.dv{font-size:66px;line-height:1.15}.adr{font-size:50px}.ky{font-size:54px;line-height:1.2}.ac{font-size:42px;opacity:.9}
+.kb{font-size:120px;line-height:1.02;letter-spacing:-2px}.kbt{font-size:96px}.kal{font-size:44px;opacity:.9}`;
+    const sayfaF = path.join(OUT, 'kart.html');
+    fs.writeFileSync(sayfaF, `<html><head><meta charset="utf-8"><style>${css}</style></head><body>${html}
+<script>function goster(t){document.querySelectorAll('section').forEach(s=>{const on=t>=+s.dataset.a&&t<+s.dataset.b;s.classList.toggle('on',on);});
+document.querySelectorAll('section.on [data-a].w, section.on .kn .w').forEach(e=>{const a=+e.dataset.a;const u=Math.max(0,Math.min(1,(t-a)/0.16));e.style.opacity=u;e.style.transform='translateY('+((1-u)*14)+'px)';});
+document.querySelectorAll('section.on .cz').forEach(e=>{const c=+e.dataset.c;const u=Math.max(0,Math.min(1,(t-c)/0.3));e.style.backgroundSize=(u*100)+'% 11px';});}</script></body></html>`);
+    // 3) kare kare çizim (30 fps); eski video varsa yalnızca kanca ve kapak kartları
+    const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--allow-file-access-from-files'] });
+    const KD = path.join(OUT, 'kareler'); fs.mkdirSync(KD, { recursive: true });
+    const parcalar = [];
+    try {
+      const page = await (await browser.newContext({ viewport: { width: 1080, height: 1920 } })).newPage();
+      await page.goto('file://' + sayfaF);
+      await page.evaluate(async () => { await Promise.all([...document.fonts].map(f => f.load().catch(() => {}))); await document.fonts.ready;
+        await Promise.all([...document.querySelectorAll('.bg')].map(e => new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = (e.style.backgroundImage.match(/url\("?(.*?)"?\)/) || [])[1] || ''; }))); });
+      const tr = await page.evaluate(() => document.fonts.check('800 60px M', 'çğıİöşüÇĞÖŞÜ'));
+      if (!tr) log('Kart: başlık yazı karakteri yüklenemedi');
+      const ciz = async (a, b, ad) => {
+        const d = path.join(KD, ad); fs.mkdirSync(d, { recursive: true }); const n = Math.max(1, Math.round((b - a) * 30));
+        for (let f = 0; f < n; f++) { await page.evaluate(x => goster(x), a + f / 30 + 0.0001); await page.screenshot({ path: path.join(d, String(f).padStart(5, '0') + '.jpg'), type: 'jpeg', quality: 90 }); }
+        const o = path.join(OUT, ad + '.mp4'); ff(['-framerate', '30', '-i', path.join(d, '%05d.jpg'), '-an', ...V, o]); parcalar.push(o);
+      };
+      if (eski) { await ciz(sahneler[0].a, sahneler[0].a + sahneler[0].d, 'p0'); }
+      else await ciz(0, D, 'p0');
+      // kapak görseli: son kartın son hâli (yazılar orta 3:4 alanda)
+      const kp = sahneler[sahneler.length - 1];
+      await page.evaluate(x => goster(x), kp.a + kp.d - 0.05);
+      await page.screenshot({ path: path.join(OUT, 'kapak.png'), type: 'png' });
+      if (eski) { await ciz(kp.a, kp.a + kp.d, 'p2'); }
+    } finally { await browser.close().catch(() => {}); }
+    ff(['-i', path.join(OUT, 'kapak.png'), '-q:v', '2', path.join(OUT, 'kapak.jpg')]);
+    // 4) görüntü: tek parça ya da kanca + eski video + kapak
+    let gor = parcalar[0];
+    if (eski) {
+      const e2 = path.join(OUT, 'eski-n.mp4');
+      ff(['-i', eski, '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1', '-an', ...V, e2]);
+      const l = path.join(OUT, 'liste.txt'); fs.writeFileSync(l, [parcalar[0], e2, parcalar[1]].map(f => `file '${f}'`).join('\n'));
+      gor = path.join(OUT, 'gor.mp4'); ff(['-f', 'concat', '-safe', '0', '-i', l, '-c', 'copy', gor]);
+    }
+    // 5) ses: seslendirme parçaları sahne başlarına (+ hafif fon müziği); ses yoksa fon müziği; eski videonun sesi aynen; son 1,5 sn kısılır
+    const muzik = pickMusic();
+    const inp = ['-i', gor], fc = [], mix = [];
+    let n = 1;
+    sahneler.forEach((s, i) => { if (!sesler[i]) return; inp.push('-i', sesler[i].file); fc.push(`[${n}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${Math.round((s.a + 0.1) * 1000)}:all=1[v${n}]`); mix.push(`[v${n}]`); n++; });
+    if (eski) { inp.push('-i', eski); fc.push(`[${n}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${Math.round(sahneler[0].d * 1000)}:all=1[e${n}]`); mix.push(`[e${n}]`); n++; }
+    if (muzik && !eski) { inp.push('-stream_loop', '-1', '-i', muzik); fc.push(`[${n}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${D.toFixed(2)},volume=${sesVar ? 0.12 : 0.5}[m${n}]`); mix.push(`[m${n}]`); n++; }
+    if (!mix.length) { inp.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'); mix.push(`[${n}:a]`); n++; }
+    fc.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:dropout_transition=0,apad,atrim=0:${D.toFixed(2)},afade=t=out:st=${Math.max(0, D - 1.5).toFixed(2)}:d=1.5${sesVar ? ',loudnorm=I=-14:TP=-1.5:LRA=11' : ''}[a]`);
+    const out = path.join(OUT, 'kart.mp4');
+    ff([...inp, '-filter_complex', fc.join(';'), '-map', '0:v', '-map', '[a]', '-t', D.toFixed(2), ...V, '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-profile:v', 'high', '-movflags', '+faststart', out]);
+    log('Kart videosu:', out, sure(out).toFixed(1), 'sn,', (fs.statSync(out).size / 1048576).toFixed(1), 'MB · kapak görseli 1080x1920 (kapak.png)');
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'kart=1\n');   // video + kapak iş çıktısı olarak da saklanır (kontrol için)
+    if (TEST) { log('Test: yükleme atlandı'); return; }
+    await videoYukle({ ...sc, kapak_sonda: false }, out, path.join(OUT, 'kapak.jpg'), ISTEK);
+    log('Kart şablonu tamam: içerik #' + sc.id);
+  } catch (e) {
+    if (ADMIN && !TEST && !(e instanceof EveBirak) && !agHatasi(e)) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: String(e.message || e).slice(0, 280) }) }).catch(() => {});
+    throw e;
+  }
+}
+
+/**
  * Viral formül sürüm 2 kurgusu (3 site aynı sözleşme: sc.kurgu = {surum:2, acilis, ezber, adimlar[2], super_kanca, kapak, duygu[], hesap, alan, renk, zemin, cagri}).
  * Gövde (klip 1 + orta + klip 3) üstüne:
  *  - konuşmayla eş zamanlı 2-4 kelimelik altyazı: her parçada bir vurgu kelimesi iri ve marka renginde, sayılar en iri; düz metin kalın (Manrope 800),
@@ -2430,6 +2600,7 @@ try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
   if (sc0.tur === 'kodla') { await kodlaUret(sc0); process.exit(0); }
+  if (sc0.tur === 'kart') { await kartUret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
   if (['deniz', 'ege', 'klip', 'ugc', 'ugc3'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
     P = Object.assign({}, PROFIL, sc0.site, { sel: Object.assign({}, sc0.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc0.site.outro || {}) });

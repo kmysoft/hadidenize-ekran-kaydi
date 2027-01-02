@@ -89,6 +89,7 @@ jobs:
           path: |
             out/*.mp4
             out/*.txt
+            out/kapak.png
           retention-days: 3
 
   # Yedek yol: evdeki bilgisayar (self-hosted runner, etiket "ev"). Türkiye IP'siyle bağlandığı için
