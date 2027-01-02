@@ -67,6 +67,14 @@ if (process.env.UGC_ORNEK === 'kmytest') {   // KMY panel ucu sınaması: yalnı
   log(JSON.stringify(j, null, 1));
   process.exit(0);
 }
+if (process.env.UGC_ORNEK === 'teshis') {   // paylaşılmamış UGC'lerin klip durumu (sayılar ve tarihler)
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_teshis`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) { log('UGC teşhisi alınamadı:', j.error); process.exit(1); }
+  log(`UGC durum ${j.durum} · sırada #${j.sirada} · son klip dosyası ${j.son_klip_dosyasi} · yardımcının son sorusu ${j.son_sirada_cagrisi}`);
+  for (const x of j.ugc) log(`#${x.id} ${x.tarih} ${x.status} · senaryo ${x.senaryo ? 'var (v' + x.surum + ')' : 'yok'} · klip ${x.gelen.length}/${x.klip}${x.red.length ? ' red[' + x.red + ']' : ''} · gemini ${x.gemini} · son klip ${x.son_klip || '-'} · video ${x.video ? 'var' : 'yok'} · üretim ${x.uret || '-'} ${x.uret_at || ''}${x.uret_hata ? ' (' + x.uret_hata + ')' : ''} · ${x.baslik}`);
+  process.exit(0);
+}
 if (process.env.UGC_ORNEK === 'modeller') {
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=gemini_modeller`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(240000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
@@ -85,7 +93,7 @@ if (process.env.UGC_ORNEK) {   // v16 senaryo örnekleri (kaydetmez)
   process.exit(0);
 }
 if (process.env.YAYIN_DURUM === '1') {   // paylaşım takvimi ve Instagram yayın durumu (salt okuma)
-  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yayin_durum&test=1&ileri=7`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
+  const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=yayin_durum&test=1&ileri=7&geri=${encodeURIComponent(process.env.YAYIN_GERI || '14')}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) { log('Yayın durumu alınamadı:', j.error); process.exit(1); }
   log('Şimdi:', j.simdi, '· test:', j.test, '· ayar:', JSON.stringify(j.ayar).slice(0, 900));
