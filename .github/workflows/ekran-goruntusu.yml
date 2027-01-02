@@ -1,0 +1,53 @@
+# Bir sayfanın telefon (390 px) ve masaüstü (1440 px) ekran görüntüsü (tasarım denetimi için). Görüntüler iş çıktısı olarak iner.
+name: Ekran görüntüsü
+on:
+  workflow_dispatch:
+    inputs:
+      adres:
+        description: 'Sayfa adresi'
+        required: true
+        default: 'https://www.hadidenize.com/homepage/tr'
+      etiket:
+        description: 'Dosya adı öneki (ör. once / sonra)'
+        required: false
+        default: 'once'
+jobs:
+  goruntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+      - name: Ekran görüntüleri
+        env:
+          ADRES: ${{ inputs.adres }}
+          ETIKET: ${{ inputs.etiket }}
+        run: |
+          mkdir -p goruntu
+          cat > /tmp/g.mjs <<'J'
+          import { chromium } from 'playwright';
+          const adres = process.env.ADRES, et = process.env.ETIKET || 'once';
+          const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+          for (const [ad, o] of [['telefon', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }], ['masaustu', { viewport: { width: 1440, height: 900 } }]]) {
+            const c = await b.newContext({ ...o, locale: 'tr-TR' });
+            await c.addInitScript(() => { try { localStorage.setItem('cookie_ok', '1'); localStorage.setItem('umami.disabled', '1'); } catch (e) {} });
+            const p = await c.newPage();
+            let ok = false;
+            for (let i = 0; i < 4 && !ok; i++) { try { const r = await p.goto(adres, { waitUntil: 'networkidle', timeout: 60000 }); ok = !!r && r.status() < 400 && !/Bir dakika lütfen/.test(await p.content()); } catch (e) {} if (!ok) await p.waitForTimeout(15000); }
+            if (!ok) { console.log('Sayfa açılamadı:', ad); continue; }
+            await p.waitForTimeout(1500);
+            await p.screenshot({ path: `goruntu/${et}-${ad}-ilk-ekran.png` });
+            await p.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 600) { scrollTo(0, y); await new Promise(r => setTimeout(r, 120)); } scrollTo(0, 0); });
+            await p.waitForTimeout(800);
+            await p.screenshot({ path: `goruntu/${et}-${ad}-tam.png`, fullPage: true });
+            console.log('tamam:', ad);
+            await c.close();
+          }
+          await b.close();
+          J
+          cp /tmp/g.mjs ./g.mjs && node g.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: 'ekran-goruntusu-${{ inputs.etiket }}', path: goruntu/, retention-days: 7 }
