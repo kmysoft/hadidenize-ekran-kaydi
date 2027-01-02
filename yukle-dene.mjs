@@ -47,6 +47,16 @@ if (process.env.YAYIN_DURUM === '1' && process.env.PLANLA) {   // yeniden planla
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   log('Yeniden planlama:', j.ok ? j.sonuc.join(' | ') : j.error);
 }
+if (process.env.UGC_ORNEK && process.env.UGC_ORNEK.startsWith('iptal:')) {   // içerik iptali + sırada kontrolü
+  const id = parseInt(process.env.UGC_ORNEK.slice(6), 10);
+  const g = async q => { const r = await fetch(`${ADMIN}/ig/kayit-api.php?${q}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(150000) }); const t = await r.text(); try { return JSON.parse(t); } catch (e) { return { ok: false, error: 'HTTP ' + r.status + ' ' + t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200) }; } };
+  const a = await g(`islem=icerik_iptal&id=${id}`);
+  log('İptal:', a.ok ? `#${a.id} ${a.baslik} → durum ${a.durum} (önceki yer ${a.onceki_tarih}); silinen dosyalar: ${a.silinen.length ? a.silinen.join(', ') : 'yok'}` : a.error);
+  const s = await g('islem=ugc_sirada');
+  log('Sırada ucu:', s.ok ? (s.video ? `#${s.video.id} ${s.video.baslik} · alınan [${s.video.alinan}] · eksik [${s.video.eksik}]` : 'sırada video yok') : s.error);
+  log(`#${id} sırada mı: ${s.video && Number(s.video.id) === id ? 'EVET (sorun)' : 'hayır'}`);
+  process.exit(0);
+}
 if (process.env.UGC_ORNEK === 'modeller') {
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=gemini_modeller`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(240000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
