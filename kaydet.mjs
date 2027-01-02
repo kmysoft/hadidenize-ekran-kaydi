@@ -625,10 +625,16 @@ async function uret(sc) {
         ...(audio ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2'] : ['-an']),
         '-movflags', '+faststart', outF], { stdio: 'inherit' });
       log('Instagram için dönüştürüldü:', probe.trim().replace(/\n/g, ' '), '→ libx264 30 kare/sn (en çok 12 Mbps)', audio ? '+ AAC 128 kbps' : '(sessiz)', h264 ? '(kaynak h264)' : '');
-      reelsUyumla(outF);   // yalnızca ölçüm günlüğü (sınır içinde olmalı)
       let sonF = outF;
       const kb0 = fd.get('kapak');
       if (/otokiyas/.test(ADMIN) && kb0) { try { const kj = path.join(OUT, 'kapak-uret.jpg'); fs.writeFileSync(kj, Buffer.from(await kb0.arrayBuffer())); sonF = kapakSona(outF, kj, path.join(OUT, 'reels-kapakli.mp4')); } catch (e) { log('Kapak sona eklenemedi:', e.message.slice(0, 200)); } }
+      else if (sc.kapak_sonda) {   // hadidenize: kapak hazırlanıp videonun sonuna eklenir (panel thumb_offset ile seçer)
+        const kf = path.join(OUT, 'sayfa-kapak.jpg');
+        if (kb0 && typeof kb0.arrayBuffer === 'function') fs.writeFileSync(kf, Buffer.from(await kb0.arrayBuffer()));
+        const r = await kapakSonaEkle(sc, outF, fs.existsSync(kf) ? kf : null); sonF = r.out;
+        if (r.kapak && fs.existsSync(r.kapak)) fd.set('kapak', new Blob([fs.readFileSync(r.kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
+      }
+      reelsUyumla(sonF);   // yalnızca ölçüm günlüğü (sınır içinde olmalı)
       fd.set('video', new Blob([fs.readFileSync(sonF)], { type: 'video/mp4' }), 'reels.mp4');
       fd.set('ext', 'mp4');
       const r = await fetch(req.url(), { method: 'POST', body: fd });
@@ -1047,6 +1053,49 @@ function reelsUyumla(out) {
   } catch (e) { log('Reels uyumu ölçülemedi: ' + String(e.message || e).slice(0, 200)); return out; }
 }
 
+/** Reels kapağı videonun SONUNDA (kmybilisim ortak kararı): kapak görseli hazırlanır (yazı ve logo ortadaki 1080x1350 alanda; profil ızgarası üstü/altı kırpar)
+ *  ve videonun sonuna 0,5 sn durağan kare olarak eklenir, ses son karede kısılarak biter. Panel paylaşımda cover_url göndermez, thumb_offset = süre - 250 ms.
+ *  kaynak: kapak arka planı için bir kare (yoksa videonun 0,6. saniyesi). Döner: { out, kapak } (başarısızsa değişmeden) */
+async function kapakSonaEkle(sc, out, kaynak) {
+  try {
+    const F7 = dzAsset('Manrope-700.ttf'), F5 = dzAsset('Manrope-500.ttf');
+    const d = path.join(OUT, 'kapak-son'); fs.mkdirSync(d, { recursive: true });
+    const yaz = (ad, t) => { const f = path.join(d, ad + '.txt'); fs.writeFileSync(f, t); return f; };
+    const sure = f => Number(String(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f])).trim()) || 0;
+    let arka = kaynak && fs.existsSync(kaynak) ? kaynak : path.join(d, 'kare.jpg');
+    if (arka.endsWith('kare.jpg')) execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', '0.6', '-i', out, '-frames:v', '1', '-q:v', '2', arka]);
+    // yazı: ana satır büyük (en çok 3 satır), alt satır küçük; hepsi 1080x1350 güvenli alanda (y 285-1635)
+    const ana = String(sc.kapak_yazi || sc.title || '').trim().toLocaleUpperCase('tr-TR'), alt = String(sc.kapak_alt || '').trim();
+    const sar = (t, n) => { const sat = ['']; for (const w of t.split(/\s+/)) { const l = sat[sat.length - 1]; if (l && (l + ' ' + w).length > n) sat.push(w); else sat[sat.length - 1] = (l + ' ' + w).trim(); } return sat.filter(Boolean); };
+    let satirlar = sar(ana, 16); if (satirlar.length > 3) satirlar = sar(ana, 22).slice(0, 3);
+    const uzun = Math.max(...satirlar.map(x => x.length), 1), fs1 = uzun <= 10 ? 118 : uzun <= 14 ? 100 : uzun <= 18 ? 84 : 70, ara = Math.round(fs1 * 1.18);
+    const logo = path.join(d, 'logo.png'), logoVar = !!sc.kapak_logo && await indirDosya(`${ADMIN}/${sc.kapak_logo}`, logo);
+    const altS = alt ? sar(alt, 30).slice(0, 2) : [];
+    const blokH = satirlar.length * ara + (altS.length ? 40 + altS.length * 66 : 0), y0 = Math.round(960 - blokH / 2 + (logoVar ? 80 : 0));
+    const f = ['[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=6:1,eq=brightness=-0.22:saturation=1.1,setsar=1[bg]'];
+    let son = 'bg';
+    if (logoVar) {   // saydam logo beyaz zemine oturtulur (koyu arka planda okunsun)
+      f.push(`[1:v]scale=380:-1,format=rgba,split[la][lb]`, `[lb]drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill[wb]`, `[wb][la]overlay,pad=iw+64:ih+40:32:20:color=white[lg]`,
+        `[${son}][lg]overlay=(W-w)/2:${Math.max(300, y0 - 250)}[l1]`); son = 'l1';
+    }
+    const dt = satirlar.map((l, i) => `drawtext=fontfile=${F7}:textfile=${yaz('s' + i, l)}:expansion=none:fontsize=${fs1}:fontcolor=white:borderw=5:bordercolor=black@0.8:x=(w-text_w)/2:y=${y0 + i * ara}`);
+    altS.forEach((l, i) => dt.push(`drawtext=fontfile=${F5}:textfile=${yaz('alt' + i, l)}:expansion=none:fontsize=46:fontcolor=white:box=1:boxcolor=0x06344D@0.85:boxborderw=14:x=(w-text_w)/2:y=${y0 + satirlar.length * ara + 40 + i * 66}`));
+    f.push(`[${son}]${dt.join(',')},format=yuvj420p[k]`);
+    const kapak = path.join(d, 'kapak.jpg');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', arka, ...(logoVar ? ['-i', logo] : []), '-filter_complex', f.join(';'), '-map', '[k]', '-frames:v', '1', '-q:v', '2', kapak]);
+    // videonun sonuna 0,5 sn kapak karesi; ses son karede kısılarak biter (başa hiçbir şey eklenmez)
+    const D = sure(out), ses = /audio/.test(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out]).toString());
+    const yeni = out.replace(/\.mp4$/, '') + '-kapakli.mp4';
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', out, '-loop', '1', '-framerate', '30', '-t', '0.5', '-i', kapak, '-filter_complex',
+      `[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1[v0];[1:v]scale=1080:1920,fps=30,format=yuv420p,setsar=1[v1];[v0][v1]concat=n=2:v=1:a=0[v]`
+        + (ses ? `;[0:a]afade=t=out:st=${Math.max(0, D - 0.35).toFixed(2)}:d=0.35,apad=pad_dur=0.5,atrim=0:${(D + 0.5).toFixed(2)}[a]` : ''),
+      '-map', '[v]', ...(ses ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2'] : ['-an']),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '12M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', '30', '-movflags', '+faststart', yeni]);
+    log(`Kapak videonun sonuna eklendi: ${D.toFixed(2)} → ${sure(yeni).toFixed(2)} sn · "${satirlar.join(' / ')}"${alt ? ' · ' + alt : ''}${logoVar ? ' · logo' : ''}`);
+    return { out: yeni, kapak };
+  } catch (e) { log('Kapak sona eklenemedi (video kapaksız gider):', String(e.message || e).slice(0, 200)); return { out, kapak: kaynak }; }
+}
+
 /** Hazır videoyu ve kapağını içeriğe yükler (uretim-api; olmazsa kayit-api, tarayıcı, parça parça) */
 /**
  * Kapak videonun SONUNA (kmybilisim ortak kararı, 02.01.2027): Natro'ya ayrı kapak görseli yükleyemediğimiz için kapak 0,5 sn durağan kare olarak
@@ -1075,6 +1124,7 @@ function kapakSona(video, kapak, outF) {
 }
 
 async function videoYukle(sc, out, kapak, istek) {
+  if (sc.kapak_sonda && !/otokiyas/.test(ADMIN)) ({ out, kapak } = await kapakSonaEkle(sc, out, kapak));   // kapak videonun sonunda (panel thumb_offset ile seçer)
   out = reelsUyumla(out);   // Instagram'ın bit hızı sınırları (2207085)
   if (/otokiyas/.test(String(process.env.HD_SITE || '')) || /otokiyas/.test(ADMIN)) { try { out = kapakSona(out, kapak, path.join(OUT, 'kapakli.mp4')); } catch (e) { log('Kapak sona eklenemedi, video kapaksız yükleniyor:', e.message.slice(0, 200)); } }
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
