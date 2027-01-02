@@ -67,6 +67,16 @@ if (process.env.UGC_ORNEK === 'kmytest') {   // KMY panel ucu sınaması: yalnı
   log(JSON.stringify(j, null, 1));
   process.exit(0);
 }
+if (process.env.UGC_ORNEK && /^(duzelt|uygula|yarin)/.test(process.env.UGC_ORNEK)) {   // duzelt=<plan> (kuru), uygula=<plan>, yarin
+  const v = process.env.UGC_ORNEK, g = async q => { const r = await fetch(`${ADMIN}/ig/kayit-api.php?${q}`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(240000) }); return r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })); };
+  if (v !== 'yarin') {
+    const j = await g(`islem=duzelt&plan=${encodeURIComponent(v.replace(/^(duzelt|uygula)=/, ''))}${v.startsWith('uygula=') ? '&uygula=1' : ''}`);
+    if (!j.ok) log('Düzeltme:', j.error); else for (const x of j.sonuc) log(`${j.uygula ? 'UYGULANDI' : 'PLAN'} #${x.id} ${x.islem} · ${x.baslik || ''} · ${x.once || ''} ${x.status || ''} · video ${x.video ? 'var' : 'yok'}${x.sonuc ? ' → ' + x.sonuc : ''}${x.sonra ? ' → ' + x.sonra : ''}`);
+  }
+  const y = await g('islem=yarin');
+  if (y.ok) { for (const x of y.yarin) log(`Yarın #${x.slot} #${x.id} ${x.tur} · ${x.status} · video ${x.video ? 'HAZIR' : 'yok'}${x.pub ? ' · yayın ' + x.pub : ''} · ${x.baslik}`); log(`Yarın: ${y.yarin.filter(x => x.video).length} hazır, ${y.yarin.filter(x => !x.video).length} hazır değil`); }
+  process.exit(0);
+}
 if (process.env.UGC_ORNEK === 'teshis') {   // paylaşılmamış UGC'lerin klip durumu (sayılar ve tarihler)
   const r = await fetch(`${ADMIN}/ig/kayit-api.php?islem=ugc_teshis`, { headers: { 'X-Token': TOKEN }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));

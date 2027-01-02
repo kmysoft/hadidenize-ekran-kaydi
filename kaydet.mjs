@@ -634,6 +634,7 @@ async function uret(sc) {
         const r = await kapakSonaEkle(sc, outF, fs.existsSync(kf) ? kf : null); sonF = r.out;
         if (r.kapak && fs.existsSync(r.kapak)) fd.set('kapak', new Blob([fs.readFileSync(r.kapak)], { type: 'image/jpeg' }), 'kapak.jpg');
       }
+      if (/otokiyas/.test(ADMIN)) sonF = igKodla(sonF);   // Instagram'ın kabul ettiği kesin biçim (2207077)
       reelsUyumla(sonF);   // yalnızca ölçüm günlüğü (sınır içinde olmalı)
       fd.set('video', new Blob([fs.readFileSync(sonF)], { type: 'video/mp4' }), 'reels.mp4');
       fd.set('ext', 'mp4');
@@ -1053,6 +1054,23 @@ function reelsUyumla(out) {
   } catch (e) { log('Reels uyumu ölçülemedi: ' + String(e.message || e).slice(0, 200)); return out; }
 }
 
+/** otokiyas: yüklemeden önce Instagram'ın kabul ettiği kesin biçime getirir (2207077 "desteklenmeyen video" hatası için):
+ *  H.264 High yuv420p, 1080x1920, sabit 30 fps, AAC 48 kHz stereo (ses yoksa sessiz iz), moov başta (faststart). */
+function igKodla(out) {
+  const yeni = out.replace(/\.mp4$/, '') + '-ig.mp4';
+  try {
+    const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', out]).toString());
+    const ses = (j.streams || []).some(x => x.codec_type === 'audio');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', out, ...(ses ? [] : ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000']),
+      '-map', '0:v:0', '-map', ses ? '0:a:0' : '1:a:0',
+      '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '12M', '-bufsize', '12M', '-profile:v', 'high', '-level', '4.1', '-pix_fmt', 'yuv420p', '-r', '30', '-g', '60',
+      '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', yeni]);
+    log('Instagram biçimi: H.264 yuv420p 1080x1920 30 fps, AAC 48 kHz, faststart');
+    return yeni;
+  } catch (e) { log('Instagram biçimine çevrilemedi, olduğu gibi yükleniyor: ' + String(e.message || e).slice(0, 200)); return out; }
+}
+
 /** Reels kapağı videonun SONUNDA (kmybilisim ortak kararı): kapak görseli hazırlanır (yazı ve logo ortadaki 1080x1350 alanda; profil ızgarası üstü/altı kırpar)
  *  ve videonun sonuna 0,5 sn durağan kare olarak eklenir, ses son karede kısılarak biter. Panel paylaşımda cover_url göndermez, thumb_offset = süre - 250 ms.
  *  kaynak: kapak arka planı için bir kare (yoksa videonun 0,6. saniyesi). Döner: { out, kapak } (başarısızsa değişmeden) */
@@ -1127,6 +1145,7 @@ async function videoYukle(sc, out, kapak, istek) {
   if (sc.kapak_sonda && !/otokiyas/.test(ADMIN)) ({ out, kapak } = await kapakSonaEkle(sc, out, kapak));   // kapak videonun sonunda (panel thumb_offset ile seçer)
   out = reelsUyumla(out);   // Instagram'ın bit hızı sınırları (2207085)
   if (/otokiyas/.test(String(process.env.HD_SITE || '')) || /otokiyas/.test(ADMIN)) { try { out = kapakSona(out, kapak, path.join(OUT, 'kapakli.mp4')); } catch (e) { log('Kapak sona eklenemedi, video kapaksız yükleniyor:', e.message.slice(0, 200)); } }
+  if (/otokiyas/.test(String(process.env.HD_SITE || '')) || /otokiyas/.test(ADMIN)) out = igKodla(out);   // son adım: Instagram'ın kabul ettiği kesin biçim
   const api = (islem, init) => getir(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=${islem}`, init);
   // içeriğe bağla (imza: içerik şu anki hâliyle)
   const sig = (await (await api('imza')).json()).sig || '';
