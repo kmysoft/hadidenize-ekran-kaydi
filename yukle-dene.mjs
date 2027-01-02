@@ -74,7 +74,7 @@ if (process.env.UGC_ORNEK && /^(duzelt|uygula|yarin)/.test(process.env.UGC_ORNEK
     if (!j.ok) log('Düzeltme:', j.error); else for (const x of j.sonuc) log(`${j.uygula ? 'UYGULANDI' : 'PLAN'} #${x.id} ${x.islem} · ${x.baslik || ''} · ${x.once || ''} ${x.status || ''} · video ${x.video ? 'var' : 'yok'}${x.sonuc ? ' → ' + x.sonuc : ''}${x.sonra ? ' → ' + x.sonra : ''}`);
   }
   const y = await g('islem=yarin');
-  if (y.ok) { for (const x of y.yarin) log(`Yarın #${x.slot} #${x.id} ${x.tur} · ${x.status} · video ${x.video ? 'HAZIR' : 'yok'}${x.pub ? ' · yayın ' + x.pub : ''} · ${x.baslik}`); log(`Yarın: ${y.yarin.filter(x => x.video).length} hazır, ${y.yarin.filter(x => !x.video).length} hazır değil`); }
+  if (y.ok) { for (const x of y.yarin) log(`Yarın #${x.slot} #${x.id} ${x.tur} · ${x.status} · video ${x.video ? 'HAZIR' : 'yok'}${x.pub ? ' · yayın ' + x.pub : ''} · ${x.baslik}`); log(`Yarın: ${y.yarin.filter(x => x.video).length} hazır, ${y.yarin.filter(x => !x.video).length} hazır değil`); log('Son yedek:', JSON.stringify(y.son_yedek)); }
   process.exit(0);
 }
 if (process.env.UGC_ORNEK === 'teshis') {   // paylaşılmamış UGC'lerin klip durumu (sayılar ve tarihler)
