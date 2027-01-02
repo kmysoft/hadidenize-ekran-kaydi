@@ -2051,13 +2051,14 @@ async function ugc3Uret(sc) {
       log('Video:', r2.out, sure(r2.out).toFixed(1), 'sn,', (fs.statSync(r2.out).size / 1048576).toFixed(1), 'MB');
       if (sc.onizle && ADMIN) {   // önizleme: 3 kare panele (kmy/usta incelemesi için), video yüklenmez
         const zam = [Math.min(2.5, t0k * 0.3), t0k + sn[0] * 0.6, t0k + ortaD + Math.min(0.8, (dur - t0k - ortaD) * 0.15)];
-        const fd = new FormData();
+        const kareler = [];
         for (const [i, z] of zam.entries()) {
           const kf = path.join(tmp, `onizle-${i}.jpg`);
           execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', z.toFixed(2), '-i', r2.out, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '4', kf]);
-          fd.append('kare' + i, new Blob([fs.readFileSync(kf)], { type: 'image/jpeg' }), `kare${i}.jpg`);
+          kareler.push(fs.readFileSync(kf).toString('base64'));
         }
-        const rr = await fetch(`${ADMIN}/ig/kayit-api.php?islem=onizle_kare`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd }).then(x => x.json()).catch(e => ({ ok: false, error: e.message }));
+        const rr = await fetch(`${ADMIN}/ig/kayit-api.php?islem=onizle_kare`, { method: 'POST', headers: { 'X-Token': TOKEN.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify({ kareler }) })
+          .then(async x => { const t = await x.text(); try { return JSON.parse(t); } catch { return { ok: false, error: 'HTTP ' + x.status + ' ' + t.slice(0, 80) }; } }).catch(e => ({ ok: false, error: e.message }));
         log('Önizleme kareleri:', rr.ok ? 'panele yüklendi' : rr.error);
       }
       if (TEST || sc.onizle) { log('Önizleme: yükleme atlandı'); return; }
