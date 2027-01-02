@@ -1131,7 +1131,10 @@ async function kapakSonaEkle(sc, out, kaynak) {
       f.push(`[1:v]scale=380:-1,format=rgba,split[la][lb]`, `[lb]drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill[wb]`, `[wb][la]overlay,pad=iw+64:ih+40:32:20:color=white[lg]`,
         `[${son}][lg]overlay=(W-w)/2:${Math.max(300, y0 - 250)}[l1]`); son = 'l1';
     }
-    const dt = satirlar.map((l, i) => `drawtext=fontfile=${F7}:textfile=${yaz('s' + i, l)}:expansion=none:fontsize=${fs1}:fontcolor=white:borderw=5:bordercolor=black@0.8:x=(w-text_w)/2:y=${y0 + i * ara}`);
+    const bant = sc.kapak_bant ? String(sc.kapak_bant).replace('#', '0x') : '';   // viral formül 2.1: sarı vurgu bandı üstünde iri başlık
+    const dt = satirlar.map((l, i) => bant
+      ? `drawtext=fontfile=${F7}:textfile=${yaz('s' + i, l)}:expansion=none:fontsize=${fs1}:fontcolor=0x101820:box=1:boxcolor=${bant}:boxborderw=22:x=(w-text_w)/2:y=${y0 + i * Math.round(ara * 1.12)}`
+      : `drawtext=fontfile=${F7}:textfile=${yaz('s' + i, l)}:expansion=none:fontsize=${fs1}:fontcolor=white:borderw=5:bordercolor=black@0.8:x=(w-text_w)/2:y=${y0 + i * ara}`);
     altS.forEach((l, i) => dt.push(`drawtext=fontfile=${F5}:textfile=${yaz('alt' + i, l)}:expansion=none:fontsize=46:fontcolor=white:box=1:boxcolor=0x06344D@0.85:boxborderw=14:x=(w-text_w)/2:y=${y0 + satirlar.length * ara + 40 + i * 66}`));
     f.push(`[${son}]${dt.join(',')},format=yuvj420p[k]`);
     const kapak = path.join(d, 'kapak.jpg');
@@ -1518,7 +1521,8 @@ async function ugcKurgu2(sc, g) {
   const duygu = new Set((k.duygu || []).map(sade).filter(Boolean));
   // 1) kelime zamanları (konuşma tanıma; bulunamazsa orantılı) → 2-4 kelimelik parçalar
   const bolumler = [[0, K[0].dur, K[0]], [T1, T1 + Math.min(sesSure, od), K[1]], [T2, T2 + K[2].dur, K[2]]];
-  const parcalar = [];
+  const parcalar = [], kancaP = [];
+  const kancaN = k.kanca_metni ? String(k.kanca_metni).split(/\s+/).filter(Boolean).length : 0;   // 2.1: kanca kelime kelime beliren kalın beyaz yazı
   bolumler.forEach(([t0, t1, kl], bi) => {
     const kel = kl.kel || [], sozW = String(kl.soz || kl.text).split(/\s+/).map(sade).filter(Boolean);
     const gos = String(kl.text).split(/\s+/).filter(Boolean);   // ekranda görünen (hadidenize.com)
@@ -1540,6 +1544,10 @@ async function ugcKurgu2(sc, g) {
       else bir.push({ i0: i, i1: i, sayi: false });
     }
     let bas = 0;
+    if (bi === 0 && kancaN > 0 && kancaN < gos.length) {
+      for (let j = 0; j < kancaN; j++) kancaP.push({ a: zaman[j][0], b: j < kancaN - 1 ? zaman[j + 1][0] : zaman[j][1] + 0.35, ws: gos.slice(0, j + 1), tum: gos.slice(0, kancaN) });
+      while (bas < bir.length && bir[bas].i0 < kancaN) bas++;
+    }
     while (bas < bir.length) {   // 2-4 kelime (sayı grubu tek birim); noktalamada kes; tek kelime artmasın
       let son = bas; const kel = () => bir[son].i1 - bir[bas].i0 + 1;
       while (son < bir.length - 1 && kel() < 3 && !/[.,!?:;…]$/.test(gos[bir[son].i1]) && !(bir[son + 1].sayi && kel() >= 2)) son++;
@@ -1590,7 +1598,8 @@ async function ugcKurgu2(sc, g) {
 *{margin:0;box-sizing:border-box}body{background:transparent;font-family:M,sans-serif;font-weight:800;color:#fff}
 #s{display:inline-block}
 .alt{max-width:980px;text-align:center;line-height:1.08;padding:14px 26px;border-radius:22px;background:rgba(0,0,0,.42);font-size:62px;letter-spacing:-.5px;text-shadow:0 3px 10px rgba(0,0,0,.55)}
-.alt.koyu{background:rgba(6,20,32,.86)}.alt .v{color:${RENK};font-size:1.35em}.alt .n{color:${RENK};font-size:1.8em;line-height:.9}.alt .d{font-family:P,serif;font-style:italic;font-weight:800}
+.alt.koyu{background:rgba(6,20,32,.86)}
+.kn{max-width:1000px;text-align:center;font-size:80px;line-height:1.08;letter-spacing:-.5px;color:#fff;text-shadow:0 4px 14px rgba(0,0,0,.75),0 0 3px #000}.kn i{font-style:normal;visibility:hidden}.alt .v{color:${RENK};font-size:1.35em}.alt .n{color:${RENK};font-size:1.8em;line-height:.9}.alt .d{font-family:P,serif;font-style:italic;font-weight:800}
 .et{font-size:34px;padding:10px 22px;border-radius:999px;background:${RENK};color:#fff;letter-spacing:.5px}
 .hs{font-size:30px;padding:8px 16px;border-radius:12px;background:rgba(0,0,0,.45)}
 .ez{max-width:980px;text-align:center;font-size:66px;line-height:1.1;padding:20px 30px;border-radius:24px;background:rgba(0,0,0,.55);position:relative}
@@ -1628,6 +1637,12 @@ async function ugcKurgu2(sc, g) {
         return c ? `<span class="${c}">${esc(w)}</span>` : esc(w); }).join(' ')}</div>`;
       const r = await ciz(html);
       pngler.push({ ...r, a: p.a, b: p.b, x: Math.round((1080 - r.w) / 2), y: Math.round((p.bolum === 1 ? 1500 : 1420) - r.h / 2) });
+    }
+    // kanca: kelime kelime belirir (yerleşim baştan sabit: görünmeyen kelimeler yer tutar)
+    for (const q of kancaP) {
+      const html = `<div class="kn">${q.tum.map((w, i) => i < q.ws.length ? esc(w) : `<i>${esc(w)}</i>`).join(' ')}</div>`;
+      const r = await ciz(html);
+      pngler.push({ ...r, a: q.a, b: q.b, x: Math.round((1080 - r.w) / 2), y: Math.round(1380 - r.h / 2) });
     }
     // ezber: önce düz, cümlenin ortasından sonra kırmızı çizgiyle üstü çizili
     if (ez) {
@@ -1668,7 +1683,7 @@ async function ugcKurgu2(sc, g) {
     `[0:a]atrim=0:${D.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=out:st=${Math.max(0, D - 0.4).toFixed(2)}:d=0.4[as]`, `[a][as][c][cs]concat=n=2:v=1:a=1[v][au]`);
   const out = path.join(OUT, 'ugc.mp4');
   ff([...inp, '-filter_complex', fc.join(';'), '-map', '[v]', '-map', '[au]', ...V, ...A, '-profile:v', 'high', '-movflags', '+faststart', out]);
-  log(`Kurgu 2: ${parcalar.length} altyazı parçası, ${kartlar.length} tam ekran kart, ${anlatici.length} anlatıcı ara görüntüsü${ez ? ', ezber üstü çizili' : ''}, polaroid ${polA.toFixed(1)} sn`);
+  log(`Kurgu 2: ${kancaP.length ? 'kanca ' + kancaP.length + ' kelime, ' : ''}${parcalar.length} altyazı parçası, ${kartlar.length} tam ekran kart, ${anlatici.length} anlatıcı ara görüntüsü${ez ? ', ezber üstü çizili' : ''}, polaroid ${polA.toFixed(1)} sn`);
   return out;
 }
 
