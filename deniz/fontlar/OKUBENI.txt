@@ -1,0 +1,4 @@
+Kurgu sürüm 2 (UGC/Reels) yazı karakterleri — SIL Open Font License 1.1 (OFL-1.1), serbestçe kullanılabilir ve dağıtılabilir.
+- Manrope (Mikhail Sharanda), 800: düz altyazı ve başlıklar
+- Playfair Display (Claus Eggers Sørensen), 800 italik: duygu kelimeleri
+Kaynak: Fontsource npm paketleri (@fontsource/manrope 6.0.1, @fontsource/playfair-display 6.0.2). Lisans metni: https://openfontlicense.org
