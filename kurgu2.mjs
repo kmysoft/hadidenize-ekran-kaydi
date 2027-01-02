@@ -96,8 +96,26 @@ export async function kurgu2(o) {
     const altCss = `<style>.cap{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:0 22px;padding:0 30px;text-align:center;line-height:1.02}`
       + `.w{font-size:84px;font-weight:700;color:#fff;-webkit-text-stroke:3px rgba(0,0,0,.55);paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.55)}`
       + `.w.v{font-size:118px;color:${RENK}}.w.n{font-size:160px;color:${RENK};letter-spacing:-2px}</style>`;
-    let sayac = 0;
-    for (const s of segs) {
+    let sayac = 0, kancaSon = 0;
+    const kCss = `<style>.cap{position:absolute;inset:0;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:0 20px;padding:0 40px;text-align:center;line-height:1.05}`
+      + `.w{font-size:96px;font-weight:700;color:#fff;-webkit-text-stroke:4px rgba(0,0,0,.6);paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.55)}.w.g{visibility:hidden}</style>`;
+    for (const [si, s0] of segs.entries()) {
+      let s = s0;
+      // kanca (viral formül 2.1): 1. klibin ilk cümlesi kelime kelime beliren kalın beyaz yazı
+      const kc = String(v2.kanca_cumle || '').trim();
+      if (si === 0 && kc && trk(s.text).startsWith(trk(kc).slice(0, Math.min(trk(kc).length, 12)))) {
+        const kw = s.text.split(/\s+/).filter(Boolean).slice(0, kc.split(/\s+/).filter(Boolean).length);
+        const dk = (s.b - s.a) * heceler(kw.join(' ')) / heceler(s.text);
+        const topH = kw.reduce((t, w) => t + heceler(w), 0); let t = s.a;
+        for (let i = 0; i < kw.length; i++) {
+          const d = dk * heceler(kw[i]) / topH;
+          const f = await png(kCss + `<div class="cap">${kw.map((w, j) => `<span class="w ${j > i ? 'g' : ''}">${esc(w)}</span>`).join(' ')}</div>`, { w: 1040, h: 420 });
+          overlay.push({ f, a: t, b: i === kw.length - 1 ? s.a + dk + 0.25 : t + d - 0.01, x: 20, y: 1060, ad: 'kanca' }); t += d;
+        }
+        kancaSon = s.a + dk;
+        s = { a: s.a + dk + 0.25, b: s.b, text: s.text.split(/\s+/).filter(Boolean).slice(kw.length).join(' ') };
+        log(`Kurgu 2: kanca ${kw.length} kelime, ${dk.toFixed(1)} sn`);
+      }
       const ps = parcala(s.text); if (!ps.length || s.b - s.a < 0.4) continue;
       const top = ps.reduce((t, p) => t + heceler(p.join(' ')), 0);
       let t = s.a;
@@ -113,7 +131,7 @@ export async function kurgu2(o) {
       + `<img src="${fu(logoFile)}" style="height:52px;width:52px;object-fit:contain;background:#fff;border-radius:50%;padding:6px">`
       + `<span style="font-size:36px;font-weight:700">${esc(HESAP)}</span></div>`, { w: 560, h: 90 });
     // 3) 1. klipte tam ekran başlık kartı: ezber → üstü kırmızı çizgiyle çizilen cümle; sayı → iri sayı ve hook
-    const kartA = Math.max(1.6, t0 * 0.42), kartB = Math.min(t0 - 0.25, t0 * 0.8);
+    const kartA = Math.max(1.6, kancaSon + 0.6, t0 * 0.42), kartB = Math.min(t0 - 0.25, Math.max(t0 * 0.8, kartA + 1.6));
     const zemin = `<div class="zemin"></div><div class="doku"></div>`;
     if (kartB - kartA > 0.8) {
       if (v2.ezber) {
@@ -161,7 +179,7 @@ export async function kurgu2(o) {
       + `<div style="font-size:84px">${esc(HESAP)}</div>`
       + `<div style="font-size:58px;color:${RENK}">açıklamayı oku ↓</div></div>`, { seffaf: false });
     const kapakPng = await png(`${zemin}<div style="position:absolute;left:0;right:0;top:285px;height:1350px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:50px;padding:0 90px;text-align:center">`
-      + `<div style="font-size:150px;line-height:1.02;letter-spacing:-2px">${esc(String(v2.kapak || sc.title || '').trim())}</div>`
+      + `<div style="font-size:150px;line-height:1.12;letter-spacing:-2px;color:#141518;transform:rotate(-2deg)"><span style="background:#FFD60A;padding:4px 26px;border-radius:14px;-webkit-box-decoration-break:clone;box-decoration-break:clone">${esc(String(v2.kapak || sc.title || '').trim())}</span></div>`
       + `<div style="display:flex;align-items:center;gap:16px"><img src="${fu(logoFile)}" style="height:74px;background:#fff;border-radius:14px;padding:8px"><span style="font-size:48px;color:${RENK}">${esc(HESAP)}</span></div></div>`, { seffaf: false });
     // 7) ffmpeg: gövde + bindirmeler + polaroid + etiket/hesap, sonra marka kartı
     const inputs = ['-i', govde, '-i', par0File, '-i', etiketFile, '-i', hesapF];
