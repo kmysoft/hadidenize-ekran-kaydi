@@ -1071,6 +1071,41 @@ function igKodla(out) {
   } catch (e) { log('Instagram biçimine çevrilemedi, olduğu gibi yükleniyor: ' + String(e.message || e).slice(0, 200)); return out; }
 }
 
+/**
+ * Yalnızca yeniden kodlama (hadidenize paneli, Instagram 2207077 / 2207085 / yükleme HTTP 400 sonrası, içerik başına bir kez):
+ * sunucudaki hazır mp4 indirilir, video baştan üretilmez (Ege'de de ücret yok). Kesin Instagram ayarları: H.264 High yuv420p,
+ * 30 kare/sn sabit, 1080x1920 (oran korunur, gerekirse siyah kenar), AAC 128 kbps 48 kHz stereo (ses yoksa sessiz iz), faststart.
+ */
+async function kodlaUret(sc) {
+  if (!ADMIN) throw new Error('HD_ADMIN yok');
+  fs.mkdirSync(OUT, { recursive: true });
+  const giris = path.join(OUT, 'kodla-giris.mp4'), cikis = path.join(OUT, 'kodla-reels.mp4');
+  try {
+    if (!(await indirDosya(String(sc.video || ''), giris))) throw new Error('Hazır video indirilemedi: ' + String(sc.video || '').replace(/^https?:\/\/[^/]+/, ''));
+    const pr = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', giris]).toString());
+    const ses = (pr.streams || []).some(x => x.codec_type === 'audio');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', giris, ...(ses ? [] : ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000']),
+      '-map', '0:v:0', '-map', ses ? '0:a:0' : '1:a:0',
+      '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,fps=30,format=yuv420p,setsar=1',
+      '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.1', '-preset', 'veryfast', '-crf', '20', '-maxrate', '12M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-r', '30', '-vsync', 'cfr',
+      '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', ...(ses ? [] : ['-shortest']), '-movflags', '+faststart', cikis], { stdio: 'inherit' });
+    log('Yeniden kodlandı (Instagram ayarları): H.264 yuv420p 1080x1920 30 kare/sn, AAC 48 kHz' + (ses ? '' : ' (sessiz iz eklendi)') + ', faststart');
+    // kapak: paneldeki mevcut kapak; yoksa videodan kare (kapak sondaysa son kare, değilse 1. saniye)
+    const kapak = path.join(OUT, 'kodla-kapak.jpg');
+    let kp = false;
+    if (sc.kapak) { try { kp = await indirDosya(String(sc.kapak), kapak); } catch { kp = false; } }
+    if (!kp) {
+      const D = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', cikis]).toString()) || 2;
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', String(sc.kapak_sonda_var ? Math.max(0, D - 0.25) : Math.min(1, D / 2)), '-i', cikis, '-frames:v', '1', '-q:v', '3', kapak]);
+    }
+    await videoYukle(sc, cikis, kapak, ISTEK);
+    log('Yeniden kodlama tamam: içerik #' + sc.id);
+  } catch (e) {
+    if (!agHatasi(e) && sc.t) await fetch(`${ADMIN}/ig/uretim-api.php?id=${sc.id}&t=${sc.t}&islem=durum`, { method: 'POST', body: new URLSearchParams({ state: 'hata', error: ('Yeniden kodlama: ' + String(e.message || e)).slice(0, 280) }) }).catch(() => {});
+    throw e;
+  }
+}
+
 /** Reels kapağı videonun SONUNDA (kmybilisim ortak kararı): kapak görseli hazırlanır (yazı ve logo ortadaki 1080x1350 alanda; profil ızgarası üstü/altı kırpar)
  *  ve videonun sonuna 0,5 sn durağan kare olarak eklenir, ses son karede kısılarak biter. Panel paylaşımda cover_url göndermez, thumb_offset = süre - 250 ms.
  *  kaynak: kapak arka planı için bir kare (yoksa videonun 0,6. saniyesi). Döner: { out, kapak } (başarısızsa değişmeden) */
@@ -2165,6 +2200,7 @@ if (process.env.YEREL_DENE) { const j = JSON.parse(fs.readFileSync(process.env.Y
 try {
   const sc0 = await scenario();
   if (sc0.tur === 'uret') { await uret(sc0); process.exit(0); }
+  if (sc0.tur === 'kodla') { await kodlaUret(sc0); process.exit(0); }
   if (sc0.tur === 'remix') { await remix(sc0); process.exit(0); }
   if (['deniz', 'ege', 'klip', 'ugc', 'ugc3'].includes(sc0.tur) && sc0.site && typeof sc0.site === 'object') {   // sitenin görünüm profili (panelden): anlatıcılı türlerde de
     P = Object.assign({}, PROFIL, sc0.site, { sel: Object.assign({}, sc0.site.sel || PROFIL.sel), outro: Object.assign({}, PROFIL.outro, sc0.site.outro || {}) });
