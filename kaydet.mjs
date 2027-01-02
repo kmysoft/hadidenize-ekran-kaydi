@@ -2049,6 +2049,17 @@ async function ugc3Uret(sc) {
       const r2 = await kurgu2({ chromium, tmp, OUT, govde, dur, segs, t0: t0k, sn, ortaD, par0File: par[0].file, k3s: t0k + ortaD, sc, logoFile: logo2,
         etiketFile: dzAsset(DZR.etiket), manrope: dzAsset('Manrope-700.ttf'), manrope5: dzAsset('Manrope-500.ttf'), log });
       log('Video:', r2.out, sure(r2.out).toFixed(1), 'sn,', (fs.statSync(r2.out).size / 1048576).toFixed(1), 'MB');
+      if (sc.onizle && ADMIN) {   // önizleme: 3 kare panele (kmy/usta incelemesi için), video yüklenmez
+        const zam = [Math.min(2.5, t0k * 0.3), t0k + sn[0] * 0.6, t0k + ortaD + Math.min(0.8, (dur - t0k - ortaD) * 0.15)];
+        const fd = new FormData();
+        for (const [i, z] of zam.entries()) {
+          const kf = path.join(tmp, `onizle-${i}.jpg`);
+          execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', z.toFixed(2), '-i', r2.out, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '4', kf]);
+          fd.append('kare' + i, new Blob([fs.readFileSync(kf)], { type: 'image/jpeg' }), `kare${i}.jpg`);
+        }
+        const rr = await fetch(`${ADMIN}/ig/kayit-api.php?islem=onizle_kare`, { method: 'POST', headers: { 'X-Token': TOKEN.trim() }, body: fd }).then(x => x.json()).catch(e => ({ ok: false, error: e.message }));
+        log('Önizleme kareleri:', rr.ok ? 'panele yüklendi' : rr.error);
+      }
       if (TEST || sc.onizle) { log('Önizleme: yükleme atlandı'); return; }
       await videoYukle(sc, r2.out, r2.kapak, ISTEK);
       log('UGC tamam (kurgu 2): içerik #' + sc.id);
